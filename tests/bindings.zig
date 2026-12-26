@@ -47,8 +47,15 @@ test "pending exception stops JNI lookup without clearing the exception" {
     const text: android.java.lang.String.Ref = @ptrFromInt(2);
     const pm = android.content.pm;
     const info: pm.ApplicationInfo.Ref = @ptrFromInt(7);
+    const Button = android.widget.Button;
+    const raw_button: jni.Object = @ptrCast(button);
+    const raw_text: ?jni.Object = @ptrCast(text);
+    const raw_info: jni.Object = @ptrCast(info);
+    try std.testing.expectError(error.JavaException, Button.super.setText.CharSequence(&env, raw_button, text));
+    try std.testing.expectError(error.JavaException, pm.PackageItemInfo.nonLocalizedLabel.set(&env, raw_info, raw_text));
     try std.testing.expectError(error.JavaException, pm.PackageItemInfo.nonLocalizedLabel.set(&env, info, @as(?android.java.lang.String.Ref, text)));
     try std.testing.expectError(error.JavaException, pm.PackageItemInfo.nonLocalizedLabel.get(&env, info));
+    try std.testing.expectError(error.JavaException, Button.super.setText.CharSequence(&env, button, raw_text));
     const paint: Paint.Ref = @ptrFromInt(3);
     const canvas: android.graphics.Canvas.Ref = @ptrFromInt(4);
     const animator: android.animation.Animator.Ref = @ptrFromInt(5);

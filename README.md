@@ -80,16 +80,24 @@ fn makeButton(env: *android.jni.Env, context: android.content.Context.Ref) !andr
     errdefer env.deleteLocalRef(button);
     const text = try env.newStringUTF("OK");
     defer env.deleteLocalRef(text);
-    try android.widget.TextView.setText.CharSequence(env, button, text);
+    try android.widget.Button.super.setText.CharSequence(env, button, text);
     try android.view.View.setVisibility(env, button, android.view.View.VISIBLE);
     return button; // The caller owns the local reference.
 }
 ```
 
-When updating older code, change raw `jni.Object` parameters to the declared
-Java type, e.g. `?Paint.Ref` for a nullable native argument. The pointer ABI
-is unchanged. A native entry point must match its Java declaration. Zig
-cannot verify the actual class of a raw pointer received from the JVM.
+Use `jni.Object` for a raw receiver or argument when you can guarantee its
+Java class and lifetime. You can erase the type of an existing reference
+without creating a new JNI reference.
+
+```zig
+const raw: android.jni.Object = @ptrCast(button);
+try android.widget.Button.super.setText.CharSequence(env, raw, text);
+```
+
+Only the raw reference skips the class check. Passing an incompatible handle
+can crash the VM. Nullable arguments also accept `?jni.Object`. Unwrap an
+optional receiver before the call. Return types stay typed.
 
 ### JNI cache lifetime
 

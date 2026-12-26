@@ -3,6 +3,7 @@
 const std = @import("std");
 const adapters = @import("arity.zig");
 
+/// Raw JNI handle. The caller guarantees class compatibility and reference lifetime.
 pub const Object = *opaque {};
 pub const ID = *opaque {};
 pub const Error = error{ JavaException, LookupFailed, AllocationFailed };
@@ -51,6 +52,7 @@ fn refClass(comptime T: type) type {
 }
 
 fn checked(comptime Expected: type, obj: anytype) Object {
+    if (@TypeOf(obj) == Object) return obj;
     comptime {
         const Actual = refClass(@TypeOf(obj));
         if (!isAssignable(Actual, Expected))
