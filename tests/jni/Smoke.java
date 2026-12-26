@@ -5,6 +5,7 @@ import java.util.concurrent.*;
 
 public class Smoke {
     static native byte[] check(StreamTokenizer tokenizer);
+    static native void exercise();
     static native void fail();
     static native void clear();
 
@@ -17,6 +18,13 @@ public class Smoke {
 
     public static void main(String[] args) throws Exception {
         System.load(args[0]);
+        try {
+            exercise();
+            throw new AssertionError("expected IllegalArgumentException");
+        } catch (IllegalArgumentException expected) {
+            if (!"from Zig".equals(expected.getMessage())) throw expected;
+            System.out.println("JNI thread attachment, direct buffers and rethrow passed");
+        }
         int threads = 8;
         ExecutorService workers = Executors.newFixedThreadPool(threads);
         try {

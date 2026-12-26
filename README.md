@@ -66,6 +66,31 @@ through the JNI function table using the fixed-argument `A` variants.
   No device version checks are performed automatically. Inline constants
   carry version comments.
 
+### Minimum Android API
+
+Pass the application's minimum API level to the dependency in `build.zig`:
+
+```zig
+const sdk = b.option(u32, "min_sdk", "Minimum Android API") orelse 26;
+const dep = b.dependency("androidmeta", .{
+    .target = target,
+    .optimize = optimize,
+    .min_sdk = sdk,
+});
+app.root_module.addImport("android", dep.module("android"));
+```
+
+With this setup, `zig build -Dmin_sdk=26` rejects a call to
+`View.setRenderEffect` (API 31). Omitting the dependency option disables the
+check. Standalone copies also default to disabled. The selected value is
+available as `android.jni.min_sdk`. Keep it in sync with your manifest.
+
+The check runs at comptime for generated constructors, methods and field
+accessors with known availability. It rejects APIs introduced after the
+minimum or removed by that level. It does not inspect inline constants,
+infer runtime SDK guards, evaluate extension SDKs or change the manifest.
+For a custom policy, omit the option and use `androidApiCheck` above.
+
 ### Typed JNI references
 
 Each class exports its direct superclass as a Zig type (`null` for
@@ -118,6 +143,47 @@ returns `null`. JNI errors propagate separately. Classes, interfaces and
 arrays such as `android.jni.Array(i8)` are valid targets. A successful cast
 borrows the original handle and shares its lifetime. Release it only once.
 
+### Native threads and global references
+
+Share the borrowed `*jni.JavaVM` returned by `try env.getJavaVM()` between
+threads. Each thread obtains its own environment. For example:
+
+```zig
+fn now(vm: *android.jni.JavaVM) !i64 {
+    const previous = try vm.getEnv();
+    const env = previous orelse try vm.attachCurrentThread();
+    defer if (previous == null) vm.detachCurrentThread() catch @panic("JNI detach failed");
+    return android.java.lang.System.currentTimeMillis(env);
+}
+```
+
+`getEnv` requests JNI 1.6 and returns null on a detached thread.
+`attachCurrentThreadAsDaemon` is also available. Always detach native threads
+you attach before they exit. Handle any pending exception before detaching.
+A native thread may need an application class loader to resolve app classes.
+
+Use `const global = try env.newGlobalRef(local)` before handing an object to
+another thread. Release it once with `env.deleteGlobalRef(global)` after all
+users finish. Use `env.isSameObject(local, global)` to compare identity.
+Delete local references in long-running native threads, including in loops.
+
+### Exceptions and direct buffers
+
+`env.exceptionOccurred()` returns an owned local Throwable reference and
+leaves the exception pending. Call `env.exceptionClear()` before normal JNI
+work. `env.exceptionDescribe()` prints and clears the exception. Successful
+`try env.throw(ex)` and `try env.throwNew(ExceptionClass, message)` leave a
+pending exception for Java. Return to Java after cleanup. Messages use JNI
+modified UTF-8. `env.getVersion()` reports the JNI version.
+
+`try env.newDirectByteBuffer(memory)` exposes a writable Zig byte slice as
+a Java ByteBuffer. Keep the backing memory alive and stable until every Java
+and native user is done, even if the local buffer reference has been deleted.
+`try env.getDirectBufferAddress(buffer)` returns the borrowed base address
+or null. Respect read-only buffers. `try env.getDirectBufferCapacity(buffer)`
+returns elements or -1 when unavailable. For ByteBuffer the unit is bytes.
+Neither operation accounts for position or limit.
+
 ### JNI cache lifetime
 
 Each class gets one strong JNI global reference on first use. Each method
@@ -152,7 +218,7 @@ run the following optional smoke test. It uses standard Java classes only.
 ```sh
 mkdir -p zig-out/jvm
 javac -d zig-out/jvm tests/jni/Smoke.java
-zig build-lib -dynamic --dep android -Mroot=tests/jni/smoke.zig \
+zig build-lib -dynamic -lc --dep android -Mroot=tests/jni/smoke.zig \
   -Mandroid=output/zig/android.zig -femit-bin=zig-out/jvm/smoke.so
 java -Xcheck:jni -cp zig-out/jvm Smoke "$PWD/zig-out/jvm/smoke.so"
 ```

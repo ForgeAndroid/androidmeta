@@ -6,7 +6,7 @@ const adapters = @import("arity.zig");
 /// Raw JNI handle. The caller guarantees class compatibility and reference lifetime.
 pub const Object = *opaque {};
 pub const ID = *opaque {};
-pub const Error = error{ JavaException, LookupFailed, AllocationFailed };
+pub const Error = error{ JavaException, LookupFailed, AllocationFailed, ThrowFailed, InvalidCapacity };
 const Text = [:0]const u8;
 pub const Api = struct {
     since: ?u32,
@@ -110,12 +110,133 @@ pub const Value = extern union {
     l: ?Object,
 };
 
+pub const version_1_6: i32 = 0x00010006;
+pub const VmError = error{ VmFailure, UnsupportedVersion, OutOfMemory };
+
+fn vmStatus(status: i32) VmError!void {
+    return switch (status) {
+        0 => {},
+        -3 => error.UnsupportedVersion,
+        -4 => error.OutOfMemory,
+        else => error.VmFailure,
+    };
+}
+
+/// Borrowed VM handle shared across threads. An Env belongs to one thread only.
+pub const JavaVM = extern struct {
+    functions: [*]const *const anyopaque,
+
+    fn slot(vm: *JavaVM, comptime index: usize, comptime F: type) *const F {
+        return @ptrCast(@alignCast(vm.functions[index]));
+    }
+
+    /// Returns null for a detached thread. No attachment is performed.
+    pub fn getEnv(vm: *JavaVM) VmError!?*Env {
+        var env: ?*Env = null;
+        const status = vm.slot(6, fn (*JavaVM, *?*Env, i32) callconv(.c) i32)(vm, &env, version_1_6);
+        if (status == -2) return null;
+        try vmStatus(status);
+        return env orelse error.VmFailure;
+    }
+
+    fn attach(vm: *JavaVM, comptime index: usize) VmError!*Env {
+        var env: ?*Env = null;
+        try vmStatus(vm.slot(index, fn (*JavaVM, *?*Env, ?*anyopaque) callconv(.c) i32)(vm, &env, null));
+        return env orelse error.VmFailure;
+    }
+
+    /// Returns the existing Env if attached. Detach only threads you attached.
+    pub fn attachCurrentThread(vm: *JavaVM) VmError!*Env {
+        return vm.attach(4);
+    }
+
+    /// Daemon status applies only to a new attachment.
+    pub fn attachCurrentThreadAsDaemon(vm: *JavaVM) VmError!*Env {
+        return vm.attach(7);
+    }
+
+    /// Invalidates this thread's Env and local references.
+    pub fn detachCurrentThread(vm: *JavaVM) VmError!void {
+        try vmStatus(vm.slot(5, fn (*JavaVM) callconv(.c) i32)(vm));
+    }
+};
+
+const Throwable = @import("android.zig").java.lang.Throwable;
+const nio = @import("android.zig").java.nio;
+
 // JNI specification, JNIEnv function table. Only the A variants are used.
 pub const Env = extern struct {
     functions: [*]const *const anyopaque,
 
     fn slot(env: *Env, comptime index: usize, comptime F: type) *const F {
         return @ptrCast(@alignCast(env.functions[index]));
+    }
+
+    pub fn getVersion(env: *Env) i32 {
+        return env.slot(4, fn (*Env) callconv(.c) i32)(env);
+    }
+
+    /// Borrowed VM pointer, valid until VM shutdown.
+    pub fn getJavaVM(env: *Env) VmError!*JavaVM {
+        var vm: ?*JavaVM = null;
+        try vmStatus(env.slot(219, fn (*Env, *?*JavaVM) callconv(.c) i32)(env, &vm));
+        return vm orelse error.VmFailure;
+    }
+
+    /// Caller owns the returned local reference. The exception remains pending.
+    pub fn exceptionOccurred(env: *Env) ?Throwable.Ref {
+        return @ptrCast(env.slot(15, fn (*Env) callconv(.c) ?Object)(env));
+    }
+
+    /// JNI prints the exception and clears it as a side effect.
+    pub fn exceptionDescribe(env: *Env) void {
+        env.slot(16, fn (*Env) callconv(.c) void)(env);
+    }
+
+    /// Borrows throwable. Success leaves a Java exception pending.
+    pub fn throw(env: *Env, throwable: anytype) Error!void {
+        try env.check();
+        if (env.slot(13, fn (*Env, Object) callconv(.c) i32)(env, checked(Throwable, throwable)) != 0)
+            return error.ThrowFailed;
+    }
+
+    /// Borrows a modified UTF-8 message. Success leaves a Java exception pending.
+    pub fn throwNew(env: *Env, comptime Class: type, message: Text) Error!void {
+        if (comptime !isAssignable(Class, Throwable)) @compileError("Expected a Java Throwable class");
+        const cls = try ClassCache(Class).get(env);
+        if (env.slot(14, fn (*Env, Object, [*:0]const u8) callconv(.c) i32)(env, cls, message.ptr) != 0)
+            return error.ThrowFailed;
+    }
+
+    /// The caller owns the local ByteBuffer reference and must keep memory
+    /// accessible until every Java and native user has finished with it.
+    pub fn newDirectByteBuffer(env: *Env, memory: []u8) Error!nio.ByteBuffer.Ref {
+        try env.check();
+        if (memory.len > std.math.maxInt(i32)) return error.InvalidCapacity;
+        const result = env.slot(229, fn (*Env, [*]u8, i64) callconv(.c) ?Object)(env, memory.ptr, @intCast(memory.len));
+        try env.check();
+        return @ptrCast(result orelse return error.AllocationFailed);
+    }
+
+    /// Borrowed base address, independent of position. Respect read-only buffers.
+    pub fn getDirectBufferAddress(env: *Env, buffer: anytype) Error!?[*]u8 {
+        try env.check();
+        const result = env.slot(230, fn (*Env, Object) callconv(.c) ?[*]u8)(env, checked(nio.Buffer, buffer));
+        try env.check();
+        return result;
+    }
+
+    /// Capacity in elements, or -1 if unavailable. Only ByteBuffer counts bytes.
+    pub fn getDirectBufferCapacity(env: *Env, buffer: anytype) Error!i64 {
+        try env.check();
+        const result = env.slot(231, fn (*Env, Object) callconv(.c) i64)(env, checked(nio.Buffer, buffer));
+        try env.check();
+        return result;
+    }
+
+    /// Compares Java object identity, including null references.
+    pub fn isSameObject(env: *Env, a: anytype, b: anytype) bool {
+        return env.slot(24, fn (*Env, ?Object, ?Object) callconv(.c) u8)(env, rawRef(a), rawRef(b)) != 0;
     }
 
     pub fn exceptionCheck(env: *Env) bool {
@@ -130,14 +251,19 @@ pub const Env = extern struct {
         if (env.exceptionCheck()) return error.JavaException;
     }
 
-    fn newGlobalRef(env: *Env, obj: Object) Error!Object {
-        const result = env.slot(21, fn (*Env, Object) callconv(.c) ?Object)(env, obj);
+    /// Creates an owned strong global reference. Release once with deleteGlobalRef.
+    pub fn newGlobalRef(env: *Env, obj: anytype) Error!@TypeOf(obj) {
+        if (@TypeOf(obj) != Object) _ = comptime refClass(@TypeOf(obj));
         try env.check();
-        return result orelse error.AllocationFailed;
+        const result = env.slot(21, fn (*Env, Object) callconv(.c) ?Object)(env, @ptrCast(obj));
+        try env.check();
+        return @ptrCast(result orelse return error.AllocationFailed);
     }
 
-    fn deleteGlobalRef(env: *Env, obj: Object) void {
-        env.slot(22, fn (*Env, Object) callconv(.c) void)(env, obj);
+    /// Releases a global reference after all threads stop using it.
+    pub fn deleteGlobalRef(env: *Env, obj: anytype) void {
+        const raw = rawRef(obj) orelse return;
+        env.slot(22, fn (*Env, Object) callconv(.c) void)(env, raw);
     }
 
     fn rawRef(obj: anytype) ?Object {
@@ -349,9 +475,19 @@ fn signature(comptime desc: Text) type {
 
 pub const Dispatch = enum { instance, static, constructor };
 
-// Applications can opt into a compile-time policy without runtime overhead.
+/// The build option is optional for standalone copies of the bindings.
+pub const min_sdk: ?u32 = @import("androidmeta_options.zig").min_sdk;
+
 fn checkApi(comptime owner: Text, comptime name: Text, comptime desc: Text, comptime api: Api) void {
     const root = @import("root");
+    if (min_sdk) |level| {
+        if (api.since) |since| {
+            if (since > level) @compileError(std.fmt.comptimePrint("{s}.{s}{s} requires Android API {d} (min_sdk = {d})", .{ owner, name, desc, since, level }));
+        }
+        if (api.removed) |removed| {
+            if (removed <= level) @compileError(std.fmt.comptimePrint("{s}.{s}{s} removed in Android API {d} (min_sdk = {d})", .{ owner, name, desc, removed, level }));
+        }
+    }
     if (@hasDecl(root, "androidApiCheck")) root.androidApiCheck(owner, name, desc, api);
 }
 

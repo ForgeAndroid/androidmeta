@@ -80,9 +80,11 @@ test "pending exception stops JNI lookup without clearing the exception" {
     try std.testing.expectError(error.JavaException, android.widget.TextView.setText.CharSequence(&env, button, text));
     try std.testing.expectError(error.JavaException, android.widget.TextView.setText.CharSequence(&env, button, null));
     try std.testing.expectError(error.JavaException, android.graphics.Canvas.drawText.String_int_int_float_float_Paint(&env, canvas, text, 0, 1, 0.5, 1, paint));
-    try std.testing.expectError(error.JavaException, Paint.setColor.long(&env, paint, 1));
+    if (comptime (jni.min_sdk orelse 36) >= 29)
+        try std.testing.expectError(error.JavaException, Paint.setColor.long(&env, paint, 1));
     try std.testing.expectError(error.JavaException, Paint.setAntiAlias(&env, paint, true));
-    try std.testing.expectError(error.JavaException, android.animation.Animator.@"resume"(&env, animator));
+    if (comptime (jni.min_sdk orelse 36) >= 19)
+        try std.testing.expectError(error.JavaException, android.animation.Animator.@"resume"(&env, animator));
 }
 
 test "cache separates owners, retries failed lookups and releases global refs" {
@@ -157,4 +159,36 @@ test "public framework attributes expose enums, flags and raw signed bits" {
     try std.testing.expectEqual(0x51, attr.gravity.center_horizontal | attr.gravity.bottom);
     try std.testing.expectEqual(2, attr.launchMode.singleTask);
     try std.testing.expectEqual(0xffffffff, attr.layout_width.match_parent);
+}
+
+test "JavaVM reports detached threads and unsupported JNI versions separately" {
+    const Mock = struct {
+        var status: i32 = -2;
+        fn get(_: *jni.JavaVM, _: *?Env, version: i32) callconv(.c) i32 {
+            std.debug.assert(version == 0x00010006);
+            return status;
+        }
+    };
+    var slots: [8]*const anyopaque = undefined;
+    slots[6] = @ptrCast(&Mock.get);
+    var vm = jni.JavaVM{ .functions = &slots };
+    try std.testing.expect(try vm.getEnv() == null);
+    Mock.status = -3;
+    try std.testing.expectError(error.UnsupportedVersion, vm.getEnv());
+    Mock.status = -4;
+    try std.testing.expectError(error.OutOfMemory, vm.getEnv());
+}
+
+test "exceptionDescribe dispatches with an exception pending" {
+    const Mock = struct {
+        var pending = true;
+        fn describe(_: Env) callconv(.c) void {
+            pending = false;
+        }
+    };
+    var slots: [17]*const anyopaque = undefined;
+    slots[16] = @ptrCast(&Mock.describe);
+    var env = jni.Env{ .functions = &slots };
+    env.exceptionDescribe();
+    try std.testing.expect(!Mock.pending);
 }

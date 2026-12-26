@@ -7,11 +7,19 @@ pub fn build(b: *std.Build) void {
         .optimize = b.standardOptimizeOption(.{}),
     });
     const tests = b.addTest(.{ .root_module = module });
+    const min_sdk = b.option(u32, "min_sdk", "Minimum Android API level for JNI calls");
     const android = b.addModule("android", .{
         .root_source_file = b.path("output/zig/android.zig"),
         .target = module.resolved_target.?,
         .optimize = module.optimize.?,
     });
+    if (min_sdk) |level| {
+        if (level == 0) @panic("min_sdk must be positive");
+        const options = b.addOptions();
+        options.addOption(?u32, "min_sdk", level);
+        // Override the standalone fallback without modifying generated sources.
+        android.addOptions("androidmeta_options.zig", options);
+    }
     const binding_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("tests/bindings.zig"),
         .target = module.resolved_target.?,

@@ -203,7 +203,7 @@ pub fn writeSdk(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, class
             if (part.len == 0) return error.InvalidPackage;
             for (part) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '_') return error.InvalidPackage;
         }
-        if (eq(path, "jni") or eq(path, "arity")) return error.ReservedPackage;
+        if (eq(path, "jni") or eq(path, "arity") or eq(path, "androidmeta_options")) return error.ReservedPackage;
         var p = path;
         while (p.len != 0 and !packages.contains(p)) : (p = parent(p, '/')) try packages.put(alloc, p, .{});
         try packages.getPtr(path).?.classes.append(alloc, c);
@@ -215,6 +215,7 @@ pub fn writeSdk(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, class
     std.mem.sort(Bytes, paths, {}, less);
     var out: Writer.Allocating = .init(allocator);
     defer out.deinit();
+    try save(io, dir, "androidmeta_options.zig", "pub const min_sdk: ?u32 = null;\n");
     try save(io, dir, "jni.zig", @embedFile("jni.zig"));
     const shapes = try alloc.alloc(u256, patterns.count());
     var keys = patterns.keyIterator();
