@@ -99,6 +99,25 @@ Only the raw reference skips the class check. Passing an incompatible handle
 can crash the VM. Nullable arguments also accept `?jni.Object`. Unwrap an
 optional receiver before the call. Return types stay typed.
 
+### Runtime type checks
+
+Use `try env.isInstanceOf(Button, obj)` for a boolean test. If you need the
+typed reference, `cast` performs the check itself. Both accept raw or typed
+references, including optionals, and use the cached target class.
+
+```zig
+fn showButton(env: *android.jni.Env, obj: ?android.jni.Object) !void {
+    const Button = android.widget.Button;
+    const button = try env.cast(Button, obj) orelse return;
+    try Button.super.super.setVisibility(env, button, android.view.View.VISIBLE);
+}
+```
+
+For null or incompatible inputs, `isInstanceOf` returns `false` and `cast`
+returns `null`. JNI errors propagate separately. Classes, interfaces and
+arrays such as `android.jni.Array(i8)` are valid targets. A successful cast
+borrows the original handle and shares its lifetime. Release it only once.
+
 ### JNI cache lifetime
 
 Each class gets one strong JNI global reference on first use. Each method

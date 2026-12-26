@@ -27,8 +27,23 @@ pub fn Array(comptime Element: type) type {
     return struct {
         pub const Ref = @import("jni.zig").Ref(@This());
         pub const component = Element;
+        pub const jni_name = "[" ++ elementDescriptor(Element);
         pub const super = @import("android.zig").java.lang.Object;
         pub const interfaces = .{ @import("android.zig").java.lang.Cloneable, @import("android.zig").java.io.Serializable };
+    };
+}
+
+fn elementDescriptor(comptime T: type) Text {
+    return switch (T) {
+        bool => "Z",
+        i8 => "B",
+        u16 => "C",
+        i16 => "S",
+        i32 => "I",
+        i64 => "J",
+        f32 => "F",
+        f64 => "D",
+        else => if (T.jni_name[0] == '[') T.jni_name else "L" ++ T.jni_name ++ ";",
     };
 }
 
@@ -125,11 +140,35 @@ pub const Env = extern struct {
         env.slot(22, fn (*Env, Object) callconv(.c) void)(env, obj);
     }
 
-    pub fn deleteLocalRef(env: *Env, obj: anytype) void {
+    fn rawRef(obj: anytype) ?Object {
         const T = @TypeOf(obj);
-        if (T == @TypeOf(null)) return;
+        if (T == @TypeOf(null)) return null;
         if (T != Object and T != ?Object) _ = comptime refClass(if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T);
-        env.slot(23, fn (*Env, ?Object) callconv(.c) void)(env, @ptrCast(obj));
+        return @ptrCast(obj);
+    }
+
+    pub fn deleteLocalRef(env: *Env, obj: anytype) void {
+        const raw = rawRef(obj) orelse return;
+        env.slot(23, fn (*Env, ?Object) callconv(.c) void)(env, raw);
+    }
+
+    /// Java instanceof semantics for borrowed raw or typed references. Null is false.
+    pub fn isInstanceOf(env: *Env, comptime Class: type, obj: anytype) Error!bool {
+        return (try env.cast(Class, obj)) != null;
+    }
+
+    /// Borrows the same JNI handle on success. Null or an incompatible class
+    /// returns null. The result must not be released separately from the input.
+    pub fn cast(env: *Env, comptime Class: type, obj: anytype) Error!?Class.Ref {
+        // JNI IsInstanceOf accepts null for every class, unlike Java instanceof.
+        const raw = rawRef(obj) orelse {
+            try env.check();
+            return null;
+        };
+        const cls = try ClassCache(Class).get(env);
+        const matches = env.slot(32, fn (*Env, Object, Object) callconv(.c) u8)(env, raw, cls);
+        try env.check();
+        return if (matches != 0) @ptrCast(raw) else null;
     }
 
     /// Returns a local class reference. Use slash-separated JVM names.

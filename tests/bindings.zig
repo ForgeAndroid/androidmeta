@@ -31,6 +31,21 @@ test "generated signatures preserve dispatch, overloads, nullability and Java pr
     try std.testing.expectEqual(8, @sizeOf(jni.Value));
 }
 
+test "null casts skip class lookup and array names use JVM descriptors" {
+    const Mock = struct {
+        fn clear(_: Env) callconv(.c) u8 {
+            return 0;
+        }
+    };
+    var slots: [229]*const anyopaque = undefined;
+    slots[228] = @ptrCast(&Mock.clear);
+    var env = jni.Env{ .functions = &slots };
+    try std.testing.expect(!try env.isInstanceOf(Paint, @as(?Obj, null)));
+    try std.testing.expect(try env.cast(Paint, @as(?Paint.Ref, null)) == null);
+    try std.testing.expectEqualStrings("[[Ljava/lang/String;", jni.Array(jni.Array(android.java.lang.String)).jni_name);
+    try std.testing.expectEqualStrings("[I", jni.Array(i32).jni_name);
+}
+
 test "pending exception stops JNI lookup without clearing the exception" {
     const Mock = struct {
         fn pending(_: Env) callconv(.c) u8 {
@@ -41,6 +56,8 @@ test "pending exception stops JNI lookup without clearing the exception" {
     slots[228] = @ptrCast(&Mock.pending);
     var env = jni.Env{ .functions = &slots };
     try std.testing.expectError(error.JavaException, Paint.new.none(&env));
+    try std.testing.expectError(error.JavaException, env.cast(Paint, @as(Obj, @ptrFromInt(1))));
+    try std.testing.expectError(error.JavaException, env.isInstanceOf(Paint, null));
     const context: android.app.Activity.Ref = @ptrFromInt(6);
     try std.testing.expectError(error.JavaException, android.widget.Button.new.Context(&env, context));
     const button: android.widget.Button.Ref = @ptrFromInt(1);
