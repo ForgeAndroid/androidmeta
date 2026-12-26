@@ -2,3 +2,5 @@
 zig-out/
 *.jar
 /output/**/*.inc
+!/output/fasmg/**/*.inc
+/output/**/*.dex

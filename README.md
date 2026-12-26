@@ -4,6 +4,9 @@ Android metadata tools in pure Zig 0.17.1. Combine SDK class files and API histo
 
 ## Generate fasmg bindings for forgedex
 
+The [Android API 36 bindings](output/fasmg/) are checked in and ready to use
+with forgedex. Regeneration is optional.
+
 Use matching inputs from the same SDK platform. Zig 0.17.1 writes one
 include per package and a top-level `android.inc` under `output/fasmg/`.
 Keep the directory tree together when copying it to a project.
