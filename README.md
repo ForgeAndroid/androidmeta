@@ -26,3 +26,35 @@ and deflated class entries in archive order, checks CRC-32 and releases
 each class after the callback. Copy anything you need to retain. The default
 limit is 16 MiB per uncompressed class, adjustable via `max_class_bytes`.
 Multi-release variants are visited individually.
+
+## Read Android API history
+
+```sh
+zig build inspect -- "$ANDROID_HOME/platforms/android-35/data/api-versions.xml"
+```
+
+Use slash-separated JVM class names. Method lookup takes the same name and
+descriptor as `ClassFile.Member`, so overloads stay distinct.
+
+```zig
+var db = try androidmeta.ApiVersions.parse(allocator, xml_bytes);
+defer db.deinit();
+const view = db.classes.get("android/widget/TextView") orelse return error.UnknownClass;
+const color = view.method("setTextColor", "(I)V") orelse return error.UnknownMethod;
+std.debug.print("Available since API {d}\n", .{color.since});
+```
+
+Keep `xml_bytes` alive through `db.deinit()`. Use `view.field(name)` for fields.
+The index stores direct declarations and versioned `extends` and `implements`
+edges. A missing lookup returns null. Resolving inherited methods requires
+walking those edges. The XML includes removed declarations and can omit
+overrides, so its totals can differ from a platform JAR.
+
+Members inherit the class introduction level and SDK alternatives when omitted.
+An explicit member `since` without `sdks` indicates platform-only availability.
+SDK ID 0 denotes the platform. Other IDs refer to `db.sdks`. Deprecation and
+removal use the earliest level specified by the class or member.
+
+The reader targets Metalava schema 3 with integer API levels and the five
+predefined XML entities. It accepts the SDK's attribute-only format and
+rejects unsupported schema versions, DTDs and custom entities.
