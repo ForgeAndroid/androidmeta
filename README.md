@@ -16,7 +16,7 @@ the module root.
 const android = @import("android");
 const Paint = android.graphics.Paint;
 
-fn makePaint(env: *android.jni.Env) !android.jni.Object {
+fn makePaint(env: *android.jni.Env) !Paint.Ref {
     const paint = try Paint.new.none(env);
     errdefer env.deleteLocalRef(paint);
     try Paint.setColor.int(env, paint, android.graphics.Color.RED);
@@ -41,9 +41,10 @@ its descriptor into a typed Zig function. The shared runtime dispatches
 through the JNI function table using the fixed-argument `A` variants.
 
 - Constructors and static calls take `env` first. Instance calls also take a
-  non-null receiver. References and arrays share an opaque handle. Check
-  the Java types yourself. Arguments and object results use `?jni.Object`
-  for Java null. Constructors return a non-null local reference on success.
+  non-null receiver. Constructors return `Class.Ref`. Object arguments accept
+  compatible references, optional references and `null`. Object results are
+  optional, e.g. `?android.java.lang.String.Ref` or `?android.jni.Array(i8).Ref`
+  for a Java byte array.
 - Use `try android.os.Build.VERSION.SDK_INT.get(env)` for static fields
   and `try android.graphics.Rect.left.set(env, rect, 10)` for writable fields.
   JVM constants are Zig values. String constants are modified UTF-8 bytes.
@@ -64,6 +65,31 @@ through the JNI function table using the fixed-argument `A` variants.
   The runtime invokes it at compile time for methods and field accessors.
   No device version checks are performed automatically. Inline constants
   carry version comments.
+
+### Typed JNI references
+
+Each class exports its direct superclass as a Zig type (`null` for
+`java.lang.Object`) and its direct interfaces as a tuple of types.
+For example, `android.widget.Button.super == android.widget.TextView`.
+Use `android.jni.isAssignable(From, To)` to check the entire hierarchy.
+Generated methods and fields do this at comptime, including for arrays.
+
+```zig
+fn makeButton(env: *android.jni.Env, context: android.content.Context.Ref) !android.widget.Button.Ref {
+    const button = try android.widget.Button.new.Context(env, context);
+    errdefer env.deleteLocalRef(button);
+    const text = try env.newStringUTF("OK");
+    defer env.deleteLocalRef(text);
+    try android.widget.TextView.setText.CharSequence(env, button, text);
+    try android.view.View.setVisibility(env, button, android.view.View.VISIBLE);
+    return button; // The caller owns the local reference.
+}
+```
+
+When updating older code, change raw `jni.Object` parameters to the declared
+Java type, e.g. `?Paint.Ref` for a nullable native argument. The pointer ABI
+is unchanged. A native entry point must match its Java declaration. Zig
+cannot verify the actual class of a raw pointer received from the JVM.
 
 ### JNI cache lifetime
 

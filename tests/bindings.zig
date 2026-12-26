@@ -8,16 +8,22 @@ const Obj = jni.Object;
 test "generated signatures preserve dispatch, overloads, nullability and Java primitives" {
     const E = jni.Error;
     comptime {
-        _ = @as(fn (Env) E!Obj, Paint.new.none);
-        _ = @as(fn (Env, Obj, i32) E!void, Paint.setColor.int);
-        _ = @as(fn (Env, Obj, i64) E!void, Paint.setColor.long);
-        _ = @as(fn (Env, Obj, bool) E!void, Paint.setAntiAlias);
-        _ = @as(fn (Env, Obj) E!void, android.animation.Animator.@"resume");
-        _ = @as(fn (Env, Obj, ?Obj, i32, i32, f32, f32, ?Obj) E!void, android.graphics.Canvas.drawText.String_int_int_float_float_Paint);
-        _ = @as(fn (Env, i32) E!?Obj, android.java.lang.String.valueOf.int);
-        _ = @as(fn (Env, Obj) E!?Obj, android.java.lang.String.getBytes.none);
-        _ = @as(fn (Env, Obj, i32) E!void, android.graphics.Rect.left.set);
+        const String = android.java.lang.String;
+        _ = @as(fn (Env) E!Paint.Ref, Paint.new.none);
+        _ = @as(fn (Env, i32) E!?String.Ref, String.valueOf.int);
         _ = @as(fn (Env) E!i32, android.os.Build.VERSION.SDK_INT.get);
+        try std.testing.expect(@TypeOf(String.getBytes.none(undefined, @as(String.Ref, undefined))) == E!?jni.Array(i8).Ref);
+        try std.testing.expect(@sizeOf(Paint.Ref) == @sizeOf(Obj));
+        try std.testing.expect(Paint.Ref != android.graphics.Bitmap.Ref);
+        try std.testing.expect(android.widget.Button.super == android.widget.TextView);
+        try std.testing.expect(jni.isAssignable(android.widget.Button, android.view.View));
+        try std.testing.expect(!jni.isAssignable(android.view.View, android.widget.Button));
+        try std.testing.expect(!jni.isAssignable(android.graphics.Bitmap, Paint));
+        try std.testing.expect(jni.isAssignable(String, android.java.lang.CharSequence));
+        try std.testing.expect(jni.isAssignable(android.java.util.ArrayList, android.java.lang.Iterable));
+        try std.testing.expect(jni.isAssignable(jni.Array(String), jni.Array(android.java.lang.CharSequence)));
+        try std.testing.expect(jni.isAssignable(jni.Array(i8), android.java.lang.Object));
+        try std.testing.expect(!jni.isAssignable(jni.Array(i8), jni.Array(i32)));
     }
     try std.testing.expectEqualStrings("android/graphics/Bitmap$Config", android.graphics.Bitmap.Config.jni_name);
     try std.testing.expectEqual(-65536, android.graphics.Color.RED);
@@ -35,6 +41,24 @@ test "pending exception stops JNI lookup without clearing the exception" {
     slots[228] = @ptrCast(&Mock.pending);
     var env = jni.Env{ .functions = &slots };
     try std.testing.expectError(error.JavaException, Paint.new.none(&env));
+    const context: android.app.Activity.Ref = @ptrFromInt(6);
+    try std.testing.expectError(error.JavaException, android.widget.Button.new.Context(&env, context));
+    const button: android.widget.Button.Ref = @ptrFromInt(1);
+    const text: android.java.lang.String.Ref = @ptrFromInt(2);
+    const pm = android.content.pm;
+    const info: pm.ApplicationInfo.Ref = @ptrFromInt(7);
+    try std.testing.expectError(error.JavaException, pm.PackageItemInfo.nonLocalizedLabel.set(&env, info, @as(?android.java.lang.String.Ref, text)));
+    try std.testing.expectError(error.JavaException, pm.PackageItemInfo.nonLocalizedLabel.get(&env, info));
+    const paint: Paint.Ref = @ptrFromInt(3);
+    const canvas: android.graphics.Canvas.Ref = @ptrFromInt(4);
+    const animator: android.animation.Animator.Ref = @ptrFromInt(5);
+    try std.testing.expectError(error.JavaException, android.view.View.setVisibility(&env, button, android.view.View.VISIBLE));
+    try std.testing.expectError(error.JavaException, android.widget.TextView.setText.CharSequence(&env, button, text));
+    try std.testing.expectError(error.JavaException, android.widget.TextView.setText.CharSequence(&env, button, null));
+    try std.testing.expectError(error.JavaException, android.graphics.Canvas.drawText.String_int_int_float_float_Paint(&env, canvas, text, 0, 1, 0.5, 1, paint));
+    try std.testing.expectError(error.JavaException, Paint.setColor.long(&env, paint, 1));
+    try std.testing.expectError(error.JavaException, Paint.setAntiAlias(&env, paint, true));
+    try std.testing.expectError(error.JavaException, android.animation.Animator.@"resume"(&env, animator));
 }
 
 test "cache separates owners, retries failed lookups and releases global refs" {
@@ -80,13 +104,13 @@ test "cache separates owners, retries failed lookups and releases global refs" {
     table[228] = @ptrCast(&Fake.exception);
     var env = jni.Env{ .functions = &table };
     defer jni.clearCache(&env);
-    const obj: Obj = @ptrFromInt(123);
+    const obj: android.java.lang.String.Ref = @ptrFromInt(123);
     const String = android.java.lang.String;
     const Builder = android.java.lang.StringBuilder;
     try std.testing.expectError(error.LookupFailed, String.length(&env, obj));
     for (0..10) |_| {
         try std.testing.expectEqual(1, try String.length(&env, obj));
-        try std.testing.expectEqual(2, try Builder.length(&env, obj));
+        try std.testing.expectEqual(2, try Builder.length(&env, @as(Builder.Ref, @ptrFromInt(124))));
     }
     Fake.pending = true;
     try std.testing.expectError(error.JavaException, String.length(&env, obj));
