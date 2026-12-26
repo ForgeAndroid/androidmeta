@@ -37,8 +37,8 @@ test "null casts skip class lookup and array names use JVM descriptors" {
             return 0;
         }
     };
-    var slots: [229]*const anyopaque = undefined;
-    slots[228] = @ptrCast(&Mock.clear);
+    var slots: jni.abi.JNINativeInterface = undefined;
+    slots.ExceptionCheck = &Mock.clear;
     var env = jni.Env{ .functions = &slots };
     try std.testing.expect(!try env.isInstanceOf(Paint, @as(?Obj, null)));
     try std.testing.expect(try env.cast(Paint, @as(?Paint.Ref, null)) == null);
@@ -52,8 +52,8 @@ test "pending exception stops JNI lookup without clearing the exception" {
             return 1;
         }
     };
-    var slots: [229]*const anyopaque = undefined;
-    slots[228] = @ptrCast(&Mock.pending);
+    var slots: jni.abi.JNINativeInterface = undefined;
+    slots.ExceptionCheck = &Mock.pending;
     var env = jni.Env{ .functions = &slots };
     try std.testing.expectError(error.JavaException, Paint.new.none(&env));
     try std.testing.expectError(error.JavaException, env.cast(Paint, @as(Obj, @ptrFromInt(1))));
@@ -116,18 +116,18 @@ test "cache separates owners, retries failed lookups and releases global refs" {
             if (lookups == 1) return null;
             return @ptrCast(cls);
         }
-        fn call(_: Env, _: Obj, method: jni.ID, _: [*]const jni.Value) callconv(.c) i32 {
+        fn call(_: Env, _: Obj, method: jni.ID, _: ?[*]const jni.Value) callconv(.c) i32 {
             return @intCast(@intFromPtr(method));
         }
     };
-    var table: [229]*const anyopaque = undefined;
-    table[6] = @ptrCast(&Fake.find);
-    table[21] = @ptrCast(&Fake.global);
-    table[22] = @ptrCast(&Fake.freeGlobal);
-    table[23] = @ptrCast(&Fake.freeLocal);
-    table[33] = @ptrCast(&Fake.lookup);
-    table[51] = @ptrCast(&Fake.call);
-    table[228] = @ptrCast(&Fake.exception);
+    var table: jni.abi.JNINativeInterface = undefined;
+    table.FindClass = &Fake.find;
+    table.NewGlobalRef = &Fake.global;
+    table.DeleteGlobalRef = &Fake.freeGlobal;
+    table.DeleteLocalRef = &Fake.freeLocal;
+    table.GetMethodID = &Fake.lookup;
+    table.CallIntMethodA = &Fake.call;
+    table.ExceptionCheck = &Fake.exception;
     var env = jni.Env{ .functions = &table };
     defer jni.clearCache(&env);
     const obj: android.java.lang.String.Ref = @ptrFromInt(123);
@@ -169,8 +169,8 @@ test "JavaVM reports detached threads and unsupported JNI versions separately" {
             return status;
         }
     };
-    var slots: [8]*const anyopaque = undefined;
-    slots[6] = @ptrCast(&Mock.get);
+    var slots: jni.abi.JNIInvokeInterface = undefined;
+    slots.GetEnv = &Mock.get;
     var vm = jni.JavaVM{ .functions = &slots };
     try std.testing.expect(try vm.getEnv() == null);
     Mock.status = -3;
@@ -186,8 +186,8 @@ test "exceptionDescribe dispatches with an exception pending" {
             pending = false;
         }
     };
-    var slots: [17]*const anyopaque = undefined;
-    slots[16] = @ptrCast(&Mock.describe);
+    var slots: jni.abi.JNINativeInterface = undefined;
+    slots.ExceptionDescribe = &Mock.describe;
     var env = jni.Env{ .functions = &slots };
     env.exceptionDescribe();
     try std.testing.expect(!Mock.pending);

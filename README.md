@@ -143,6 +143,61 @@ returns `null`. JNI errors propagate separately. Classes, interfaces and
 arrays such as `android.jni.Array(i8)` are valid targets. A successful cast
 borrows the original handle and shares its lifetime. Release it only once.
 
+### JNI 1.6 function tables
+
+The pure Zig runtime exposes all 229 JNI 1.6 environment functions and
+five VM functions through named fields. No C headers or translation step
+are required. The raw calls follow the JNI specification. Pass the receiver
+explicitly, check pending exceptions and manage reference lifetimes yourself.
+
+```zig
+const version = env.functions.GetVersion(env);
+const pending = env.functions.ExceptionCheck(env) != 0;
+```
+
+The generated bindings select named `A` calls at comptime. They use
+`jni.Value` arrays, avoiding platform differences in C varargs. The raw
+table also provides variadic and `V` functions, reflection, monitors,
+critical access, nonvirtual calls and native registration. Pass a matching
+platform `va_list` to `V` calls. Never block or make other JNI calls while
+holding a critical pointer. Always pair it with its matching release.
+
+The public entry point is `android.jni`. The implementation is split into
+[ABI](src/gen/jni/abi.zig), [types](src/gen/jni/types.zig),
+[environment](src/gen/jni/env.zig), [VM](src/gen/jni/vm.zig),
+[cache](src/gen/jni/cache.zig) and [bindings](src/gen/jni/bindings.zig).
+Custom mock tables now use `jni.abi.JNINativeInterface` and
+`jni.abi.JNIInvokeInterface` with named function pointers.
+
+### Strings, arrays and reference frames
+
+```zig
+fn example(env: *android.jni.Env) !void {
+    try env.pushLocalFrame(8);
+    defer _ = env.popLocalFrame(null);
+
+    const text = try env.newString(&.{ 'A', 0, 'B' });
+    const units = try env.getStringChars(text);
+    defer env.releaseStringChars(text, units);
+
+    const arr = try env.newPrimitiveArray(i32, 3);
+    try env.setArrayRegion(arr, 0, &.{ 10, 20, 30 });
+    var data: [3]i32 = undefined;
+    try env.getArrayRegion(arr, 0, &data);
+
+    const names = try env.newObjectArray(android.java.lang.String, 2, null);
+    try env.setObjectArrayElement(names, 1, text);
+}
+```
+
+`newString` takes UTF-16. The `UTF` functions use JNI modified UTF-8.
+Release borrowed string slices with the matching release function before
+deleting the reference or popping its frame. Array regions copy into or
+out of caller storage. For `getArrayElements`, release the original slice
+with `.copy_back` for normal use. Java boolean arrays use bytes 0 and 1.
+Use `newLocalRef` to promote a weak global before accessing the object.
+A collected weak reference yields null. Release the weak handle separately.
+
 ### Native threads and global references
 
 Share the borrowed `*jni.JavaVM` returned by `try env.getJavaVM()` between
@@ -209,7 +264,7 @@ zig build jni -- "$platform/android.jar" "$platform/data/api-versions.xml"
 
 An optional third argument selects a different output directory. Use a
 fresh directory when switching SDKs. The generator copies the handwritten
-runtime from `src/gen/jni.zig` and emits the arity adapters, package indexes
+runtime from `src/gen/jni.zig` and `src/gen/jni/` and emits the arity adapters, package indexes
 and bindings. Edit the sources and regenerate to change the checked-in files.
 
 Run `zig build test` offline. To check real JNI calls on Linux with a JDK,
@@ -221,6 +276,18 @@ javac -d zig-out/jvm tests/jni/Smoke.java
 zig build-lib -dynamic -lc --dep android -Mroot=tests/jni/smoke.zig \
   -Mandroid=output/zig/android.zig -femit-bin=zig-out/jvm/smoke.so
 java -Xcheck:jni -cp zig-out/jvm Smoke "$PWD/zig-out/jvm/smoke.so"
+```
+
+To test VM creation, enumeration and destruction on Linux, set
+`JAVA_HOME` to the JDK directory and run the standalone invocation test.
+Android provides its own VM and does not need this step.
+
+```sh
+jvm="$JAVA_HOME/lib/server"
+zig build-exe -lc -L"$jvm" -ljvm -rpath "$jvm" --dep android \
+  -Mroot=tests/jni/invoke.zig -Mandroid=output/zig/android.zig \
+  -femit-bin=zig-out/jvm/invoke
+zig-out/jvm/invoke
 ```
 
 ### Benchmark JNI calls

@@ -217,6 +217,11 @@ pub fn writeSdk(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, class
     defer out.deinit();
     try save(io, dir, "androidmeta_options.zig", "pub const min_sdk: ?u32 = null;\n");
     try save(io, dir, "jni.zig", @embedFile("jni.zig"));
+    try save(io, dir, "jni/LICENSE-2.0.txt", @embedFile("jni/LICENSE-2.0.txt"));
+    inline for (.{ "abi", "types", "vm", "env", "cache", "bindings" }) |name| {
+        const path = "jni/" ++ name ++ ".zig";
+        try save(io, dir, path, @embedFile(path));
+    }
     const shapes = try alloc.alloc(u256, patterns.count());
     var keys = patterns.keyIterator();
     for (shapes) |*bits| bits.* = keys.next().?.*;

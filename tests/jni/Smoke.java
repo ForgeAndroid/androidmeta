@@ -8,6 +8,7 @@ public class Smoke {
     static native void exercise();
     static native void fail();
     static native void clear();
+    static class Registered { static native int increment(int n); }
 
     static void roundTrip() {
         StreamTokenizer tokenizer = new StreamTokenizer(new StringReader(""));
@@ -25,6 +26,8 @@ public class Smoke {
             if (!"from Zig".equals(expected.getMessage())) throw expected;
             System.out.println("JNI thread attachment, direct buffers and rethrow passed");
         }
+        if (Registered.increment(41) != 42) throw new AssertionError("RegisterNatives");
+        System.out.println("JNI strings, arrays, references, monitors and registration passed");
         int threads = 8;
         ExecutorService workers = Executors.newFixedThreadPool(threads);
         try {

@@ -87,6 +87,7 @@ fn exercise(env: *jni.Env) !void {
     defer env.deleteLocalRef(heap);
     if (try env.getDirectBufferCapacity(heap) != -1 or try env.getDirectBufferAddress(heap) != null) return error.BadHeap;
 
+    try exerciseReferences(env);
     try env.throwNew(lang.IllegalArgumentException, "from Zig");
     const ex = env.exceptionOccurred() orelse return error.MissingException;
     defer env.deleteLocalRef(ex);
@@ -96,4 +97,77 @@ fn exercise(env: *jni.Env) !void {
 
 export fn Java_Smoke_exercise(env: *jni.Env, _: jni.Object) callconv(.c) void {
     exercise(env) catch |err| std.debug.print("exercise failed: {s}\n", .{@errorName(err)});
+}
+
+fn increment(_: *jni.Env, _: jni.Object, n: i32) callconv(.c) i32 {
+    return n +% 1;
+}
+
+fn exerciseReferences(env: *jni.Env) !void {
+    try env.ensureLocalCapacity(32);
+    try env.pushLocalFrame(32);
+    defer _ = env.popLocalFrame(null);
+    const units = [_]u16{ 'A', 0, 0xd83d, 0xde00 };
+    const text = try env.newString(&units);
+    if (env.getObjectRefType(text) != .local) return error.BadRefType;
+    const chars = try env.getStringChars(text);
+    defer env.releaseStringChars(text, chars);
+    if (!std.mem.eql(u16, chars, &units)) return error.BadChars;
+    var pair: [2]u16 = undefined;
+    try env.getStringRegion(text, 2, &pair);
+    if (!std.mem.eql(u16, &pair, units[2..])) return error.BadRegion;
+    const bytes = try env.getStringUTFChars(text);
+    defer env.releaseStringUTFChars(text, bytes);
+    if (try env.getStringUTFLength(text) != 9 or !std.mem.eql(u8, bytes, "A\xc0\x80\xed\xa0\xbd\xed\xb8\x80")) return error.BadUTF;
+
+    var region: [13]u8 = undefined;
+    try env.getStringUTFRegion(text, 0, 4, &region);
+    if (!std.mem.eql(u8, bytes, region[0..bytes.len])) return error.BadUTFRegion;
+    const weak = try env.newWeakGlobalRef(text) orelse return error.BadWeak;
+    defer env.deleteWeakGlobalRef(weak);
+    const strong = try env.newLocalRef(weak) orelse return error.BadLocal;
+    if (!env.isSameObject(strong, text)) return error.BadLocal;
+    const cls = try env.getObjectClass(text);
+    const parent = try env.getSuperclass(cls) orelse return error.NoParent;
+    if (!env.isAssignableFrom(cls, parent)) return error.BadParent;
+    try env.monitorEnter(text);
+    try env.monitorExit(text);
+
+    const objects = try env.newObjectArray(lang.CharSequence, 2, null);
+    try env.setObjectArrayElement(objects, 1, text);
+    if (try env.getObjectArrayElement(objects, 0) != null or
+        !env.isSameObject(try env.getObjectArrayElement(objects, 1), text)) return error.BadObjects;
+    inline for (.{ bool, i8, u16, i16, i32, i64, f32, f64 }) |T| {
+        const S = if (T == bool) u8 else T;
+        const array = try env.newPrimitiveArray(T, 3);
+        try env.setArrayRegion(array, 1, &.{ 1, 0 });
+        const data = try env.getArrayElements(array);
+        data[2] = 1;
+        env.releaseArrayElements(array, data, .copy_back);
+        var out: [3]S = undefined;
+        try env.getArrayRegion(array, 0, &out);
+        if (!std.mem.eql(S, &out, &.{ 0, 1, 1 })) return error.BadArray;
+    }
+    // Raw JNI covers reflection and the critical APIs. No intervening JNI
+    // calls are allowed while critical pointers are held.
+    const raw_text: jni.Object = @ptrCast(text);
+    const f = env.functions;
+    const mid = f.GetMethodID(env, cls, "length", "()I") orelse return error.MissingMethod;
+    try env.check();
+    const reflected = f.ToReflectedMethod(env, cls, mid, 0) orelse return error.NoReflection;
+    try env.check();
+    if (f.FromReflectedMethod(env, reflected) != mid) return error.BadReflection;
+    try env.check();
+    const length = f.CallNonvirtualIntMethodA(env, raw_text, cls, mid, null);
+    try env.check();
+    if (length != 4) return error.BadLength;
+    const critical = f.GetStringCritical(env, raw_text, null) orelse return error.NoChars;
+    const unit = critical[2];
+    f.ReleaseStringCritical(env, raw_text, critical);
+    if (unit != units[2]) return error.BadCritical;
+    const target = try env.findClass("Smoke$Registered");
+    const methods = [_]jni.NativeMethod{.{ .name = "increment", .signature = "(I)I", .fnPtr = @ptrCast(&increment) }};
+    try env.registerNatives(target, &methods);
+    try env.unregisterNatives(target);
+    try env.registerNatives(target, &methods);
 }
