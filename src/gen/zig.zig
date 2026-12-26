@@ -148,6 +148,11 @@ fn save(io: std.Io, dir: std.Io.Dir, path: Bytes, data: Bytes) !void {
 
 /// Creates a standalone module in dir. Inputs remain owned by the caller.
 pub fn writePackages(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, classes: []const Model.Class) !void {
+    return writeSdk(allocator, io, dir, classes, &.{});
+}
+
+/// Like writePackages, with an optional android.attr namespace. All inputs are borrowed.
+pub fn writeSdk(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, classes: []const Model.Class, attrs: []const @import("../android/arsc.zig").Attribute) !void {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
@@ -177,9 +182,16 @@ pub fn writePackages(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, 
     try save(io, dir, "jni.zig", @embedFile("jni.zig"));
     try arities(&out.writer, max);
     try save(io, dir, "arity.zig", out.written());
+    if (attrs.len != 0) {
+        if (packages.contains("android/attr")) return error.ReservedPackage;
+        out.clearRetainingCapacity();
+        try @import("attributes.zig").zig(&out.writer, attrs);
+        try save(io, dir, "android/attr.zig", out.written());
+    }
     for (paths) |path| {
         out.clearRetainingCapacity();
         try packageSource(&out.writer, path, paths, packages.get(path).?.classes.items);
+        if (attrs.len != 0 and eq(path, "android")) try out.writer.writeAll("\npub const attr = @import(\"android/attr.zig\");\n");
         try save(io, dir, try std.mem.concat(alloc, u8, &.{ path, ".zig" }), out.written());
     }
 }

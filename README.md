@@ -222,6 +222,62 @@ These are advisory, including for guarded calls and inlined values. They
 report known SDK extension alternatives. They do not inspect runtime guards
 or enforce a minimum SDK. Unknown versions carry an `API ?` comment.
 
+## Framework attributes for AXML and resources
+
+Both generators read `resources.arsc` from the SDK JAR and match public
+attributes against `android.R.attr`. The checked-in API 36 files contain
+1,551 public attributes and 1,143 named enum and flag values. The reader
+handles framework attribute bags, ID names and staged aliases. It does
+not reconstruct `declare-styleable` groups or arbitrary application resources.
+
+For [a layout](examples/layout.asm) or [a manifest](examples/manifest.asm),
+include [axml.inc](output/fasmg/axml.inc) after forgedex's `forgeaxml.inc`.
+This registers the public names with `defattr`. Keep attributes in ascending
+resource ID order within each element, as required by forgeaxml.
+
+```asm
+include 'forgeaxml.inc'
+include 'output/fasmg/axml.inc'
+
+; Inside an element
+android_attr android.attr.gravity, android.attr.gravity.center_horizontal or android.attr.gravity.bottom
+android_attr android.attr.orientation, android.attr.orientation.vertical
+attr_dp 'padding', 8
+android_attr android.attr.layout_width, android.attr.layout_width.match_parent
+```
+
+The helper chooses the existing forgeaxml macro for a single supported
+format. Enum and flag values use integer encoding. For mixed formats or
+units, choose an explicit macro such as `attr_ref`, `attr_dp` or `attr_sp`.
+For example, `layout_width` accepts both named integers and dimensions.
+The helper does not validate value ranges or check which elements accept an
+attribute. Use the directory form of `zig build fasmg` to generate `axml.inc`.
+
+With `forgeres.inc`, include [android/attr.inc](output/fasmg/android/attr.inc)
+for numeric constants alone. The full `android.inc` also includes them.
+`android.attr.orientation` holds the resource ID, `.name` the XML name,
+and `.format` the allowed format mask. The mask is distinct from the
+encoded value type. Use `android.format.enum` and `android.format.flags`
+to test the corresponding bits.
+
+The [Zig module](output/zig/android/attr.zig) exposes the same values.
+
+```zig
+const attr = android.attr;
+const orientation_id = attr.orientation.id;
+const vertical = attr.orientation.vertical;
+const gravity = attr.gravity.center_horizontal | attr.gravity.bottom;
+```
+
+Values preserve their 32-bit representation. For a signed dimension sentinel,
+use `const width: i32 = @bitCast(attr.layout_width.match_parent);`. The XML
+symbol `multi-select` becomes `multi_select` in fasmg and `@"multi-select"` in Zig.
+
+```sh
+INCLUDE=/path/to/forgedex fasmg examples/layout.asm /tmp/screen.axml
+INCLUDE=/path/to/forgedex fasmg examples/manifest.asm /tmp/AndroidManifest.xml
+```
+
 ## Shared binding model
 
 Pass both inputs from the same SDK platform to inspect version coverage.

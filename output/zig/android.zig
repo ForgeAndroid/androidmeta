@@ -3479,3 +3479,5 @@ pub const @"R$xml" = struct {
     pub const jni_api: _jni.Api = .{ .since = 1 };
     pub const new = _jni.method(Self, "<init>", "()V", .constructor, .{ .since = 1 });
 };
+
+pub const attr = @import("android/attr.zig");

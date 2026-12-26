@@ -17,8 +17,11 @@ pub fn main(init: std.process.Init) !void {
     defer init.gpa.free(xml);
     var model = try meta.Model.load(init.gpa, &reader, xml);
     defer model.deinit();
+    var resources = if (model.find("android/R$attr") != null) try meta.Arsc.load(init.gpa, &reader, &model) else null;
+    defer if (resources) |*table| table.deinit();
+    const attrs = if (resources) |table| table.attributes else &.{};
     const out = try dir.createDirPathOpen(init.io, dest, .{});
     defer out.close(init.io);
-    try meta.Zig.writePackages(init.gpa, init.io, out, model.classes);
+    try meta.Zig.writeSdk(init.gpa, init.io, out, model.classes, attrs);
     std.debug.print("Wrote {s}/android.zig ({d} classes)\n", .{ dest, model.classes.len });
 }

@@ -18,13 +18,16 @@ pub fn main(init: std.process.Init) !void {
     defer init.gpa.free(xml);
     var model = try meta.Model.load(init.gpa, &reader, xml);
     defer model.deinit();
+    var resources = if (model.find("android/R$attr") != null) try meta.Arsc.load(init.gpa, &reader, &model) else null;
+    defer if (resources) |*table| table.deinit();
+    const attrs = if (resources) |table| table.attributes else &.{};
     if (std.mem.endsWith(u8, dest, ".inc")) {
-        try meta.Fasmg.writeFile(init.io, dir, dest, model.classes, .{ .min_sdk = min_sdk });
+        try meta.Fasmg.writeFile(init.io, dir, dest, model.classes, .{ .min_sdk = min_sdk, .attributes = attrs });
         std.debug.print("Wrote {s} ({d} classes)\n", .{ dest, model.classes.len });
         return;
     }
     const out = try dir.createDirPathOpen(init.io, dest, .{});
     defer out.close(init.io);
-    const count = try meta.Fasmg.writePackages(init.gpa, init.io, out, model.classes, .{ .min_sdk = min_sdk });
+    const count = try meta.Fasmg.writePackages(init.gpa, init.io, out, model.classes, .{ .min_sdk = min_sdk, .attributes = attrs });
     std.debug.print("Wrote {s}/android.inc and {d} packages ({d} classes)\n", .{ dest, count, model.classes.len });
 }

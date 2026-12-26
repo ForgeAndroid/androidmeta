@@ -100,3 +100,13 @@ test "cache separates owners, retries failed lookups and releases global refs" {
     try std.testing.expectEqual(3, try String.length(&env, obj));
     try std.testing.expectEqual(4, Fake.lookups);
 }
+
+test "public framework attributes expose enums, flags and raw signed bits" {
+    const attr = android.attr;
+    try std.testing.expectEqual(android.R.attr.orientation, attr.orientation.id);
+    try std.testing.expectEqual(attr.Format.@"enum", attr.orientation.format);
+    try std.testing.expectEqual(1, attr.orientation.vertical);
+    try std.testing.expectEqual(0x51, attr.gravity.center_horizontal | attr.gravity.bottom);
+    try std.testing.expectEqual(2, attr.launchMode.singleTask);
+    try std.testing.expectEqual(0xffffffff, attr.layout_width.match_parent);
+}
