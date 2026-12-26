@@ -1,0 +1,32 @@
+const android = @import("android");
+const jni = android.jni;
+const lang = android.java.lang;
+const Tokenizer = android.java.io.StreamTokenizer;
+
+fn check(env: *jni.Env, tokenizer: jni.Object) !?jni.Object {
+    try Tokenizer.ttype.set(env, tokenizer, 123);
+    if (try Tokenizer.ttype.get(env, tokenizer) != 123) return null;
+    const stdout = try lang.System.out.get(env) orelse return null;
+    defer env.deleteLocalRef(stdout);
+    const sb = try lang.StringBuilder.new.none(env);
+    defer env.deleteLocalRef(sb);
+    const same = try lang.StringBuilder.append.int(env, sb, 42) orelse return null;
+    defer env.deleteLocalRef(same);
+    const text = try lang.StringBuilder.toString(env, sb) orelse return null;
+    defer env.deleteLocalRef(text);
+    if (try lang.String.isEmpty(env, text)) return null;
+    if (try lang.Integer.parseInt.String_int(env, text, 10) != 42) return null;
+    if (try lang.Math.abs.double(env, -1.25) != 1.25) return null;
+    if (try lang.Math.abs.long(env, -5000000000) != 5000000000) return null;
+    return lang.String.getBytes.none(env, text);
+}
+
+export fn Java_Smoke_check(env: *jni.Env, _: jni.Object, tokenizer: jni.Object) callconv(.c) ?jni.Object {
+    return check(env, tokenizer) catch null;
+}
+
+export fn Java_Smoke_fail(env: *jni.Env, _: jni.Object) callconv(.c) void {
+    const bad = env.newStringUTF("bad") catch return;
+    defer env.deleteLocalRef(bad);
+    _ = lang.Integer.parseInt.String(env, bad) catch return;
+}

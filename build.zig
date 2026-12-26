@@ -7,7 +7,20 @@ pub fn build(b: *std.Build) void {
         .optimize = b.standardOptimizeOption(.{}),
     });
     const tests = b.addTest(.{ .root_module = module });
-    b.step("test", "Run offline tests").dependOn(&b.addRunArtifact(tests).step);
+    const android = b.addModule("android", .{
+        .root_source_file = b.path("output/zig/android.zig"),
+        .target = module.resolved_target.?,
+        .optimize = module.optimize.?,
+    });
+    const binding_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tests/bindings.zig"),
+        .target = module.resolved_target.?,
+        .optimize = module.optimize.?,
+        .imports = &.{.{ .name = "android", .module = android }},
+    }) });
+    const test_step = b.step("test", "Run offline tests");
+    test_step.dependOn(&b.addRunArtifact(tests).step);
+    test_step.dependOn(&b.addRunArtifact(binding_tests).step);
 
     const inspect = b.addExecutable(.{
         .name = "inspect",
@@ -31,4 +44,14 @@ pub fn build(b: *std.Build) void {
     const generate = b.addRunArtifact(fasmg);
     generate.addPassthruArgs();
     b.step("fasmg", "Generate fasmg package includes for forgedex").dependOn(&generate.step);
+    const jni = b.addExecutable(.{
+        .name = "androidmeta-jni",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/generate_jni.zig"),
+            .target = b.graph.host,
+        }),
+    });
+    const bindings = b.addRunArtifact(jni);
+    bindings.addPassthruArgs();
+    b.step("jni", "Generate Zig JNI bindings").dependOn(&bindings.step);
 }

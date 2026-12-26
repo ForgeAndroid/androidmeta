@@ -1,6 +1,92 @@
 # androidmeta
 
-Android metadata tools in pure Zig 0.17.1. Combine SDK class files and API history into a shared model for Zig JNI and fasmg bindings. See [DESIGN.md](DESIGN.md) for the planned generators.
+Android metadata tools in pure Zig 0.17.1. Combine SDK class files and API history into a shared model for Zig JNI and fasmg bindings. See [DESIGN.md](DESIGN.md) for design notes.
+
+## Zig JNI bindings
+
+The [API 36 module](output/zig/android.zig) is ready to import. It uses Zig
+0.17.1 and the standard library. The package exports an `android` module.
+When consuming this repository as a Zig dependency, add
+`app.root_module.addImport("android", dep.module("android"))` with the
+dependency configured for the application's target and optimization mode.
+Alternatively, copy the entire `output/zig` tree and use `android.zig` as
+the module root.
+
+```zig
+const android = @import("android");
+const Paint = android.graphics.Paint;
+
+fn makePaint(env: *android.jni.Env) !android.jni.Object {
+    const paint = try Paint.new.none(env);
+    errdefer env.deleteLocalRef(paint);
+    try Paint.setColor.int(env, paint, android.graphics.Color.RED);
+    try Paint.setAntiAlias(env, paint, true);
+    try Paint.setStrokeWidth(env, paint, 2.5);
+    return paint;
+}
+```
+
+Compile [a native entry point](examples/paint.zig) for Android ARM64 from
+the repository root. The Java declaration is
+`static native void paintRed(android.graphics.Paint paint)` in `app.hello.Main`.
+
+```sh
+zig build-lib -dynamic -O ReleaseSmall -target aarch64-linux-android \
+  --dep android -Mroot=examples/paint.zig -Mandroid=output/zig/android.zig \
+  -femit-bin=libpaint.so
+```
+
+The generator emits a declaration per JVM method. A comptime factory decodes
+its descriptor into a typed Zig function. The shared runtime dispatches
+through the JNI function table using the fixed-argument `A` variants.
+
+- Constructors and static calls take `env` first. Instance calls also take a
+  non-null receiver. References and arrays share an opaque handle. Check
+  the Java types yourself. Arguments and object results use `?jni.Object`
+  for Java null. Constructors return a non-null local reference on success.
+- Use `try android.os.Build.VERSION.SDK_INT.get(env)` for static fields
+  and `try android.graphics.Rect.left.set(env, rect, 10)` for writable fields.
+  JVM constants are Zig values. String constants are modified UTF-8 bytes.
+  Use `try env.newStringUTF(text)` to create a Java string.
+- Use the current thread's environment and a class loader that can resolve
+  the declaring class. Each call looks up its class and member ID. There is
+  no global cache. The runtime deletes its temporary class reference.
+  Release returned local references with `env.deleteLocalRef(obj)` when
+  finished, especially in loops. Java exceptions remain pending on
+  `error.JavaException`. Return to Java or handle the exception before
+  calling more JNI functions.
+- Use `android.java.lang.String` for Java packages and the declaring class
+  for inherited members. Nested classes use dots. Overloads follow the
+  same naming rules as fasmg. Zig keywords are quoted, e.g. `Animator.@"resume"`.
+- Classes expose `jni_name` and `jni_api`. Runtime fields expose `.api`.
+  A root module may define `pub fn androidApiCheck(owner: [:0]const u8,
+  name: [:0]const u8, desc: [:0]const u8, api: android.jni.Api) void`.
+  The runtime invokes it at compile time for methods and field accessors.
+  No device version checks are performed automatically. Inline constants
+  carry version comments.
+
+### Regenerate or test
+
+```sh
+platform="$ANDROID_HOME/platforms/android-36"
+zig build jni -- "$platform/android.jar" "$platform/data/api-versions.xml"
+```
+
+An optional third argument selects a different output directory. Use a
+fresh directory when switching SDKs. The generator copies the handwritten
+runtime from `src/gen/jni.zig` and emits the arity adapters, package indexes
+and bindings. Edit the sources and regenerate to change the checked-in files.
+
+Run `zig build test` offline. To check real JNI calls on Linux with a JDK,
+run the following optional smoke test. It uses standard Java classes only.
+
+```sh
+mkdir -p zig-out/jvm
+javac -d zig-out/jvm tests/jni/Smoke.java
+zig build-lib -dynamic --dep android -Mroot=tests/jni/smoke.zig \
+  -Mandroid=output/zig/android.zig -femit-bin=zig-out/jvm/smoke.so
+java -Xcheck:jni -cp zig-out/jvm Smoke "$PWD/zig-out/jvm/smoke.so"
+```
 
 ## Generate fasmg bindings for forgedex
 

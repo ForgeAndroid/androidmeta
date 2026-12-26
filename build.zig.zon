@@ -1,1 +1,1 @@
-.{ .fingerprint = 0x1208f2a8bd93a713, .name = .androidmeta, .version = "0.1.0", .minimum_zig_version = "0.17.1", .paths = .{ "build.zig", "build.zig.zon", "src" } }
+.{ .fingerprint = 0x1208f2a8bd93a713, .name = .androidmeta, .version = "0.1.0", .minimum_zig_version = "0.17.1", .paths = .{ "build.zig", "build.zig.zon", "src", "output/zig", "tests" } }
