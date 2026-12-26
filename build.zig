@@ -30,5 +30,5 @@ pub fn build(b: *std.Build) void {
     });
     const generate = b.addRunArtifact(fasmg);
     generate.addPassthruArgs();
-    b.step("fasmg", "Generate android.inc for forgedex").dependOn(&generate.step);
+    b.step("fasmg", "Generate fasmg package includes for forgedex").dependOn(&generate.step);
 }

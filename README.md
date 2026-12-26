@@ -4,18 +4,18 @@ Android metadata tools in pure Zig 0.17.1. Combine SDK class files and API histo
 
 ## Generate fasmg bindings for forgedex
 
-Use matching inputs from the same SDK platform. Zig 0.17.1 generates one
-self-contained include at `output/fasmg/android.inc`. The generated file is
-local and can be regenerated for any supported SDK.
+Use matching inputs from the same SDK platform. Zig 0.17.1 writes one
+include per package and a top-level `android.inc` under `output/fasmg/`.
+Keep the directory tree together when copying it to a project.
 
 ```sh
 platform="$ANDROID_HOME/platforms/android-36"
 zig build fasmg -- "$platform/android.jar" "$platform/data/api-versions.xml"
 ```
 
-Include the file once at global scope after `forgedex.inc`. Keep the usual
-instructions, register order and `dex_lists`. No changes to forgedex or
-per-class imports are required.
+For the full SDK, include `android.inc` once at global scope after
+`forgedex.inc`. Paths in the index are relative to that file. Keep the
+usual instructions, register order and `dex_lists`.
 
 ```asm
 include 'forgedex.inc'
@@ -24,6 +24,30 @@ include 'android.inc'
 ; Inside a method with a TextView in v0
 const v1, android.graphics.Color.BLUE.value
 invoke_virtual android.widget.TextView.setTextColor.int, v0, v1
+```
+
+For faster assembly, replace `include 'android.inc'` with only the packages
+you reference. For example, the two instructions above need these files.
+
+```asm
+include 'android/graphics.inc'
+include 'android/widget.inc'
+```
+
+Each package is independent. A type mentioned only in a JVM descriptor
+needs no include. Nested classes stay in the same file as their owners.
+Subpackages have separate files such as `android/graphics/drawable.inc`.
+Use `android/_root.inc` for `android.R` and `android.Manifest`. Include each
+file once. Mixing the full index and individual files duplicates definitions.
+
+To choose a different output directory, pass it as the third argument.
+Use a separate directory per SDK. The index is regenerated on every run,
+but older package files are left on disk. For a standalone file containing
+everything, pass a destination ending in `.inc` instead.
+
+```sh
+zig build fasmg -- "$platform/android.jar" "$platform/data/api-versions.xml" output/api36
+zig build fasmg -- "$platform/android.jar" "$platform/data/api-versions.xml" output/standalone.inc
 ```
 
 Build [the complete DEX example](examples/hello.asm) from the repository root
@@ -50,11 +74,11 @@ INCLUDE=/path/to/forgedex fasmg examples/hello.asm output/fasmg/classes.dex
 
 ### Optional platform warnings
 
-Supply a destination ending in `.inc` and a minimum platform API level to
+Supply an output directory or file and a minimum platform API level to
 emit fasmg `if used` checks. For example, to target API 21, run
 
 ```sh
-zig build fasmg -- "$platform/android.jar" "$platform/data/api-versions.xml" output/fasmg/android.inc 21
+zig build fasmg -- "$platform/android.jar" "$platform/data/api-versions.xml" output/fasmg 21
 ```
 
 The assembler prints warnings for referenced symbols introduced later.

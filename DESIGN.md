@@ -10,7 +10,7 @@ Read resources.arsc from the JAR for formats, enums and flags. Resolve staged al
 
 ## Planned outputs
 
-The fasmg generator writes output/fasmg/android.inc. Generate output/zig from the same model. Keep JSON optional. Sort declarations deterministically. Separate JNI runtime code from generated descriptors. Preserve explicit Dalvik instructions and registers in forgedex.
+The fasmg generator writes package files and a relative index at output/fasmg/android.inc. Generate output/zig from the same model. Keep JSON optional. Sort declarations deterministically. Separate JNI runtime code from generated descriptors. Preserve explicit Dalvik instructions and registers in forgedex.
 
 Use qualified class names. For overloaded methods, join parameter names with underscores under the method namespace, as in Canvas.drawText.String_int_int_float_float_Paint. Expand ambiguous types with enclosing classes and then packages. Check the final set for collisions. Preserve raw descriptors independently of this presentation.
 

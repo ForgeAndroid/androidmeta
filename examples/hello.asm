@@ -2,7 +2,12 @@ format binary as 'dex'
 org 0
 
 include 'forgedex.inc'
-include '../output/fasmg/android.inc'
+; For the entire SDK, replace these five lines with include '../output/fasmg/android.inc'.
+include '../output/fasmg/android/app.inc'
+include '../output/fasmg/android/graphics.inc'
+include '../output/fasmg/android/os.inc'
+include '../output/fasmg/android/widget.inc'
+include '../output/fasmg/java/lang.inc'
 
 macro _references
     deftype java.lang.Object
