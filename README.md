@@ -2,6 +2,66 @@
 
 Android metadata tools in pure Zig 0.17.1. Combine SDK class files and API history into a shared model for Zig JNI and fasmg bindings. See [DESIGN.md](DESIGN.md) for the planned generators.
 
+## Generate fasmg bindings for forgedex
+
+Use matching inputs from the same SDK platform. Zig 0.17.1 generates one
+self-contained include at `output/fasmg/android.inc`. The generated file is
+local and can be regenerated for any supported SDK.
+
+```sh
+platform="$ANDROID_HOME/platforms/android-36"
+zig build fasmg -- "$platform/android.jar" "$platform/data/api-versions.xml"
+```
+
+Include the file once at global scope after `forgedex.inc`. Keep the usual
+instructions, register order and `dex_lists`. No changes to forgedex or
+per-class imports are required.
+
+```asm
+include 'forgedex.inc'
+include 'android.inc'
+
+; Inside a method with a TextView in v0
+const v1, android.graphics.Color.BLUE.value
+invoke_virtual android.widget.TextView.setTextColor.int, v0, v1
+```
+
+Build [the complete DEX example](examples/hello.asm) from the repository root
+with fasmg on PATH. The example reads the device API level into a TextView.
+
+```sh
+INCLUDE=/path/to/forgedex fasmg examples/hello.asm output/fasmg/classes.dex
+```
+
+- A class symbol such as `android.graphics.Bitmap.Config` holds its JVM
+  descriptor, preserving the nested-class `$` in the string.
+- A method symbol holds the complete forgedex reference, including the
+  original method name, parameter descriptors and return type.
+- A field symbol such as `android.os.Build.VERSION.SDK_INT` holds a field
+  reference. Register it with `deffield` in a macro passed to `dex_lists`
+  before using it with `sget`, `iget` or another field instruction.
+- For a JVM ConstantValue, `.value` provides an inline literal and needs no
+  field registration. Floating-point literals use IEEE bit patterns. Strings
+  retain modified UTF-8 bytes. The generator rejects embedded line breaks
+  and unsupported identifier characters instead of emitting broken source.
+- Names are scoped to the declaring class. Use the class that declares an
+  inherited method. The include defines symbols only. Unused definitions
+  do not add entries to the DEX pools.
+
+### Optional platform warnings
+
+Supply a destination ending in `.inc` and a minimum platform API level to
+emit fasmg `if used` checks. For example, to target API 21, run
+
+```sh
+zig build fasmg -- "$platform/android.jar" "$platform/data/api-versions.xml" output/fasmg/android.inc 21
+```
+
+The assembler prints warnings for referenced symbols introduced later.
+These are advisory, including for guarded calls and inlined values. They
+report known SDK extension alternatives. They do not inspect runtime guards
+or enforce a minimum SDK. Unknown versions carry an `API ?` comment.
+
 ## Shared binding model
 
 Pass both inputs from the same SDK platform to inspect version coverage.
