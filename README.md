@@ -43,6 +43,36 @@ the subclass or any edge on that path. Inherited SDK alternatives are limited
 to IDs shared along the selected path. `method.source` identifies the XML
 owner. Static methods and constructors require a direct match.
 
+### Method names for Zig and fasmg
+
+Use `method.binding_name` as a case-sensitive path relative to the class.
+Keep `method.name` and `method.descriptor` for JNI lookup and DEX references.
+For example, the two `TextView.setTextColor` methods produce
+`setTextColor.int` and `setTextColor.ColorStateList`.
+
+| JVM declaration | Binding path |
+| --- | --- |
+| `getWidth()I` (single declaration) | `getWidth` |
+| `<init>()V` (overloaded) | `new.none` |
+| `drawText(Ljava/lang/String;IIFFLandroid/graphics/Paint;)V` | `drawText.String_int_int_float_float_Paint` |
+| `drawText([CIIFFLandroid/graphics/Paint;)V` | `drawText.charArray_int_int_float_float_Paint` |
+| `format(Ljava/math/BigDecimal;)Ljava/lang/String;` on ICU NumberFormat | `format.java_math_BigDecimal` |
+
+A single declaration uses the base name. Constructors use `new`. Overloads
+share a namespace with one entry per parameter list. Arrays append `Array`
+per dimension. When short names collide, the resolver adds enclosing types
+and then packages to ambiguous arguments, rechecking the group at each step.
+The final fallback uses `jvm_` and the full descriptor in hex, including the
+return type. `method.qualification` reports which step resolved the name.
+
+Use `{f}` with `method.fmtZigName()` for Zig. This quotes each segment
+independently, so fasmg sees `resume` and `union.Rect` where Zig sees
+`@"resume"` and `@"union".Rect`. Clashes with fields get a trailing
+underscore when available. The reserved `jvm_` prefix handles remaining unsafe names.
+Groups are local to the declarations of one class in the input JAR. Adding
+an overload in a newer SDK can change the generated path. Run the two-input
+`inspect` command to verify uniqueness and see the counts for each step.
+
 Run `zig build test` with Zig 0.17.1. The tests need no Java installation or Android SDK.
 
 ## Inspect a JAR

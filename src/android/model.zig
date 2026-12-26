@@ -5,6 +5,8 @@ const Versions = @import("api_versions.zig");
 const ClassFile = @import("../jvm/classfile.zig");
 const Jar = @import("../jvm/jar.zig");
 const descriptor = @import("../jvm/descriptor.zig");
+const naming = @import("naming.zig");
+pub const Qualification = naming.Qualification;
 const Allocator = std.mem.Allocator;
 const Bytes = []const u8;
 const Api = Versions.Availability;
@@ -47,6 +49,9 @@ pub const Field = struct {
 };
 
 pub const Method = struct {
+    /// Class-relative path for Zig and fasmg. JVM lookup still uses name and descriptor.
+    binding_name: Bytes = "",
+    qualification: Qualification = .single,
     name: Bytes,
     flags: u16,
     descriptor: Bytes,
@@ -54,6 +59,11 @@ pub const Method = struct {
     api: ?Api,
     /// XML declaration supplying the version, possibly an ancestor.
     source: ?Bytes,
+
+    /// Formats each path component as a Zig identifier. Borrows binding_name.
+    pub fn fmtZigName(self: Method) naming.ZigPath {
+        return .{ .path = self.binding_name };
+    }
 };
 
 pub fn find(self: *const Model, name: Bytes) ?*const Class {
@@ -155,6 +165,7 @@ const Builder = struct {
         }
         std.mem.sort(Field, fields[0..nf], {}, less(Field));
         std.mem.sort(Method, methods[0..nm], {}, less(Method));
+        try naming.assign(b.alloc, fields[0..nf], methods[0..nm]);
         try b.classes.append(b.alloc, .{
             .name = name,
             .flags = c.flags,

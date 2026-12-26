@@ -46,7 +46,11 @@ pub fn main(init: std.process.Init) !void {
         defer model.deinit();
         var missing: Counts = .{};
         var inherited: usize = 0;
+        var names = std.enums.EnumArray(meta.Model.Qualification, usize).initFill(0);
+        var unique: std.StringHashMapUnmanaged(void) = .empty;
+        defer unique.deinit(init.gpa);
         for (model.classes) |c| {
+            unique.clearRetainingCapacity();
             if (c.api == null) missing.classes += 1;
             counts.classes += 1;
             counts.methods += c.methods.len;
@@ -55,6 +59,8 @@ pub fn main(init: std.process.Init) !void {
                 if (f.api == null) missing.fields += 1;
             }
             for (c.methods) |m| {
+                if ((try unique.getOrPut(init.gpa, m.binding_name)).found_existing) return error.DuplicateBinding;
+                names.getPtr(m.qualification).* += 1;
                 if (m.source) |owner| {
                     if (!std.mem.eql(u8, owner, c.name)) inherited += 1;
                 } else missing.methods += 1;
@@ -63,6 +69,7 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("Model: {d} classes, {d} fields, {d} methods\n", .{ counts.classes, counts.fields, counts.methods });
         std.debug.print("Method history: {d} direct, {d} inherited, {d} unknown\n", .{ counts.methods - inherited - missing.methods, inherited, missing.methods });
         std.debug.print("Other unknowns: {d} classes, {d} fields\n", .{ missing.classes, missing.fields });
+        std.debug.print("Method names: {d} single, {d} short, {d} enclosing, {d} package, {d} descriptor\n", .{ names.get(.single), names.get(.short), names.get(.enclosing), names.get(.package), names.get(.descriptor) });
         return;
     }
     try meta.Jar.walk(init.gpa, &reader, .{}, &counts, Counts.visit);
