@@ -46,6 +46,16 @@ pub const Env = extern struct {
         if (env.exceptionCheck()) return error.JavaException;
     }
 
+    fn newGlobalRef(env: *Env, obj: Object) Error!Object {
+        const result = env.slot(21, fn (*Env, Object) callconv(.c) ?Object)(env, obj);
+        try env.check();
+        return result orelse error.AllocationFailed;
+    }
+
+    fn deleteGlobalRef(env: *Env, obj: Object) void {
+        env.slot(22, fn (*Env, Object) callconv(.c) void)(env, obj);
+    }
+
     pub fn deleteLocalRef(env: *Env, obj: ?Object) void {
         env.slot(23, fn (*Env, ?Object) callconv(.c) void)(env, obj);
     }
@@ -72,6 +82,66 @@ pub const Env = extern struct {
         return result orelse error.LookupFailed;
     }
 };
+
+// Each slot lives in a comptime specialization. Only the winner registers it
+// for teardown. Never hold a lock across JNI calls (class init can re-enter).
+fn Slot(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        var head: std.atomic.Value(?*Self) = .init(null);
+        value: std.atomic.Value(?T) = .init(null),
+        next: ?*Self = null,
+
+        fn publish(self: *Self, candidate: T) ?T {
+            if (self.value.cmpxchgStrong(null, candidate, .acq_rel, .acquire)) |winner|
+                return winner.?;
+            // Only clearCache traverses this list, after all callers have stopped.
+            self.next = head.swap(self, .acq_rel);
+            return null;
+        }
+
+        fn clear(env: *Env) void {
+            var cursor = head.swap(null, .acq_rel);
+            while (cursor) |s| {
+                cursor = s.next;
+                const old = s.value.swap(null, .acq_rel).?;
+                if (T == Object) env.deleteGlobalRef(old);
+            }
+        }
+    };
+}
+
+/// Call only with all binding calls stopped, using the same JVM that populated
+/// the cache. Do this before unloading the library or changing class loaders.
+pub fn clearCache(env: *Env) void {
+    Slot(ID).clear(env);
+    Slot(Object).clear(env);
+}
+
+fn ClassCache(comptime Owner: type) type {
+    return struct {
+        var slot: Slot(Object) = .{};
+
+        fn get(env: *Env) Error!Object {
+            try env.check();
+            if (slot.value.load(.acquire)) |cls| return cls;
+            const local = try env.findClass(Owner.jni_name);
+            defer env.deleteLocalRef(local);
+            const global = try env.newGlobalRef(local);
+            if (slot.publish(global)) |winner| {
+                env.deleteGlobalRef(global);
+                return winner;
+            }
+            return global;
+        }
+    };
+}
+
+fn cachedID(env: *Env, slot: *Slot(ID), comptime index: usize, cls: Object, name: Text, desc: Text) Error!ID {
+    if (slot.value.load(.acquire)) |id| return id;
+    const id = try env.lookup(index, cls, name, desc);
+    return slot.publish(id) orelse id;
+}
 
 // The JNI table orders object, eight primitives, then void. Array references
 // share the object ABI. Java booleans cross the C boundary as unsigned bytes.
@@ -173,6 +243,7 @@ fn Binding(comptime Owner: type, comptime name: Text, comptime desc: Text, compt
     const receiver = @intFromBool(mode == .instance);
     const ret = sig.result;
     return struct {
+        var method_id: Slot(ID) = .{};
         pub const Context = *Env;
         pub const Result = Error!(if (mode == .constructor) Object else ret.Type());
         pub const arity = sig.params.len + receiver;
@@ -184,9 +255,8 @@ fn Binding(comptime Owner: type, comptime name: Text, comptime desc: Text, compt
 
         pub fn invoke(env: *Env, args: anytype) Result {
             comptime checkApi(Owner.jni_name, name, desc, version);
-            const cls = try env.findClass(Owner.jni_name);
-            defer env.deleteLocalRef(cls);
-            const id = try env.lookup(if (mode == .static) 113 else 33, cls, name, desc);
+            const cls = try ClassCache(Owner).get(env);
+            const id = try cachedID(env, &method_id, if (mode == .static) 113 else 33, cls, name, desc);
             var values: [sig.params.len]Value = undefined;
             inline for (sig.params, 0..) |kind, i| values[i] = kind.pack(args[i + receiver]);
             const target = if (mode == .instance) args[0] else cls;
@@ -210,6 +280,7 @@ pub fn field(comptime Owner: type, comptime name: Text, comptime desc: Text, com
     const T = kind.Type();
     const Raw = kind.Abi();
     return struct {
+        var field_id: Slot(ID) = .{};
         pub const api = version;
         pub const get = if (static) getStatic else getInstance;
         pub const set = if (final) @compileError("Cannot assign a final Java field") else if (static) setStatic else setInstance;
@@ -229,9 +300,8 @@ pub fn field(comptime Owner: type, comptime name: Text, comptime desc: Text, com
 
         fn read(env: *Env, obj: ?Object) Error!T {
             comptime checkApi(Owner.jni_name, name, desc, version);
-            const cls = try env.findClass(Owner.jni_name);
-            defer env.deleteLocalRef(cls);
-            const id = try env.lookup(if (static) 144 else 94, cls, name, desc);
+            const cls = try ClassCache(Owner).get(env);
+            const id = try cachedID(env, &field_id, if (static) 144 else 94, cls, name, desc);
             const index = (if (static) @as(usize, 145) else 95) + @backingInt(kind);
             const raw = env.slot(index, fn (*Env, Object, ID) callconv(.c) Raw)(env, obj orelse cls, id);
             try env.check();
@@ -240,9 +310,8 @@ pub fn field(comptime Owner: type, comptime name: Text, comptime desc: Text, com
 
         fn write(env: *Env, obj: ?Object, x: T) Error!void {
             comptime checkApi(Owner.jni_name, name, desc, version);
-            const cls = try env.findClass(Owner.jni_name);
-            defer env.deleteLocalRef(cls);
-            const id = try env.lookup(if (static) 144 else 94, cls, name, desc);
+            const cls = try ClassCache(Owner).get(env);
+            const id = try cachedID(env, &field_id, if (static) 144 else 94, cls, name, desc);
             const index = (if (static) @as(usize, 154) else 104) + @backingInt(kind);
             env.slot(index, fn (*Env, Object, ID, Raw) callconv(.c) void)(env, obj orelse cls, id, if (kind == .boolean) @intFromBool(x) else x);
             try env.check();

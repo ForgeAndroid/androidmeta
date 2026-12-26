@@ -1,21 +1,49 @@
 import java.io.StreamTokenizer;
 import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.concurrent.*;
 
 public class Smoke {
     static native byte[] check(StreamTokenizer tokenizer);
     static native void fail();
+    static native void clear();
 
-    public static void main(String[] args) {
-        System.load(args[0]);
+    static void roundTrip() {
         StreamTokenizer tokenizer = new StreamTokenizer(new StringReader(""));
         byte[] result = check(tokenizer);
         if (tokenizer.ttype != 123 || !java.util.Arrays.equals(result, new byte[]{52, 50}))
             throw new AssertionError("JNI round trip failed");
+    }
+
+    public static void main(String[] args) throws Exception {
+        System.load(args[0]);
+        int threads = 8;
+        ExecutorService workers = Executors.newFixedThreadPool(threads);
+        try {
+            for (int round = 0; round < 10; round++) {
+                CyclicBarrier start = new CyclicBarrier(threads);
+                var tasks = new ArrayList<Future<Void>>();
+                for (int i = 0; i < threads; i++) {
+                    tasks.add(workers.submit(() -> {
+                        start.await();
+                        for (int j = 0; j < 100; j++) roundTrip();
+                        return null;
+                    }));
+                }
+                for (var task : tasks) task.get();
+                clear(); // No concurrent users during teardown.
+            }
+        } finally {
+            workers.shutdownNow();
+        }
+        roundTrip();
         try {
             fail();
             throw new AssertionError("expected NumberFormatException");
         } catch (NumberFormatException expected) {
-            System.out.println("JNI round trip and exception propagation passed");
+            clear();
+            clear();
+            System.out.println("JNI concurrency, cache reset and exception propagation passed");
         }
     }
 }

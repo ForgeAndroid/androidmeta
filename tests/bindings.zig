@@ -36,3 +36,67 @@ test "pending exception stops JNI lookup without clearing the exception" {
     var env = jni.Env{ .functions = &slots };
     try std.testing.expectError(error.JavaException, Paint.new.none(&env));
 }
+
+test "cache separates owners, retries failed lookups and releases global refs" {
+    const Fake = struct {
+        var classes: usize = 0;
+        var lookups: usize = 0;
+        var deleted: usize = 0;
+        var locals: usize = 0;
+        var pending = false;
+
+        fn exception(_: Env) callconv(.c) u8 {
+            return @intFromBool(pending);
+        }
+        fn find(_: Env, _: [*:0]const u8) callconv(.c) ?Obj {
+            classes += 1;
+            return @ptrFromInt(classes);
+        }
+        fn global(_: Env, obj: Obj) callconv(.c) ?Obj {
+            return obj;
+        }
+        fn freeLocal(_: Env, _: ?Obj) callconv(.c) void {
+            locals += 1;
+        }
+        fn freeGlobal(_: Env, _: Obj) callconv(.c) void {
+            deleted += 1;
+        }
+        fn lookup(_: Env, cls: Obj, _: [*:0]const u8, _: [*:0]const u8) callconv(.c) ?jni.ID {
+            lookups += 1;
+            if (lookups == 1) return null;
+            return @ptrCast(cls);
+        }
+        fn call(_: Env, _: Obj, method: jni.ID, _: [*]const jni.Value) callconv(.c) i32 {
+            return @intCast(@intFromPtr(method));
+        }
+    };
+    var table: [229]*const anyopaque = undefined;
+    table[6] = @ptrCast(&Fake.find);
+    table[21] = @ptrCast(&Fake.global);
+    table[22] = @ptrCast(&Fake.freeGlobal);
+    table[23] = @ptrCast(&Fake.freeLocal);
+    table[33] = @ptrCast(&Fake.lookup);
+    table[51] = @ptrCast(&Fake.call);
+    table[228] = @ptrCast(&Fake.exception);
+    var env = jni.Env{ .functions = &table };
+    defer jni.clearCache(&env);
+    const obj: Obj = @ptrFromInt(123);
+    const String = android.java.lang.String;
+    const Builder = android.java.lang.StringBuilder;
+    try std.testing.expectError(error.LookupFailed, String.length(&env, obj));
+    for (0..10) |_| {
+        try std.testing.expectEqual(1, try String.length(&env, obj));
+        try std.testing.expectEqual(2, try Builder.length(&env, obj));
+    }
+    Fake.pending = true;
+    try std.testing.expectError(error.JavaException, String.length(&env, obj));
+    Fake.pending = false;
+    try std.testing.expectEqual(2, Fake.classes);
+    try std.testing.expectEqual(2, Fake.locals);
+    try std.testing.expectEqual(3, Fake.lookups);
+    jni.clearCache(&env);
+    jni.clearCache(&env);
+    try std.testing.expectEqual(2, Fake.deleted);
+    try std.testing.expectEqual(3, try String.length(&env, obj));
+    try std.testing.expectEqual(4, Fake.lookups);
+}

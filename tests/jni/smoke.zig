@@ -30,3 +30,7 @@ export fn Java_Smoke_fail(env: *jni.Env, _: jni.Object) callconv(.c) void {
     defer env.deleteLocalRef(bad);
     _ = lang.Integer.parseInt.String(env, bad) catch return;
 }
+
+export fn Java_Smoke_clear(env: *jni.Env, _: jni.Object) callconv(.c) void {
+    jni.clearCache(env);
+}

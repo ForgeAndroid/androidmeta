@@ -49,8 +49,8 @@ through the JNI function table using the fixed-argument `A` variants.
   JVM constants are Zig values. String constants are modified UTF-8 bytes.
   Use `try env.newStringUTF(text)` to create a Java string.
 - Use the current thread's environment and a class loader that can resolve
-  the declaring class. Each call looks up its class and member ID. There is
-  no global cache. The runtime deletes its temporary class reference.
+  the declaring class. The runtime caches class references and member IDs
+  across calls and threads. It never retains the thread's environment.
   Release returned local references with `env.deleteLocalRef(obj)` when
   finished, especially in loops. Java exceptions remain pending on
   `error.JavaException`. Return to Java or handle the exception before
@@ -64,6 +64,22 @@ through the JNI function table using the fixed-argument `A` variants.
   The runtime invokes it at compile time for methods and field accessors.
   No device version checks are performed automatically. Inline constants
   carry version comments.
+
+### JNI cache lifetime
+
+Each class gets one strong JNI global reference on first use. Each method
+overload and field has its own ID slot. Reads and writes of a field share
+that slot. Concurrent initializers may perform duplicate lookups, but only
+one result is published and redundant global references are released.
+Failed lookups are retried. The cache uses static storage and no Zig heap.
+
+Use one JVM and one class identity per owner for the lifetime of the cache.
+Global references keep classes and their loaders alive. Before changing
+loaders, unloading the library or destroying the JVM, stop all binding
+calls and call `android.jni.clearCache(env)` on an attached thread of the
+same VM. No binding calls or other resets may overlap this operation.
+The next call initializes its entries again. A library that lives for
+the entire Android process can retain the platform classes until exit.
 
 ### Regenerate or test
 
@@ -87,6 +103,37 @@ zig build-lib -dynamic --dep android -Mroot=tests/jni/smoke.zig \
   -Mandroid=output/zig/android.zig -femit-bin=zig-out/jvm/smoke.so
 java -Xcheck:jni -cp zig-out/jvm Smoke "$PWD/zig-out/jvm/smoke.so"
 ```
+
+### Benchmark JNI calls
+
+Run with the same host JVM and CPU affinity for both builds. The loop is
+inside Zig. Each sample performs one million JNI calls, validates the sum
+and excludes JVM startup. Two warm-ups precede seven timed samples per case.
+Use a separate Java process for each library and leave JNI diagnostics off
+during timing.
+
+```sh
+mkdir -p zig-out/jvm
+javac -d zig-out/jvm tests/jni/Bench.java
+git archive 4fb8a22 output/zig | tar -x -C zig-out/jvm
+for variant in before after; do
+    bindings=output/zig
+    if [ "$variant" = before ]; then bindings=zig-out/jvm/output/zig; fi
+    zig build-lib -dynamic -O ReleaseFast --dep android -Mroot=tests/jni/bench.zig \
+      -Mandroid="$bindings/android.zig" -femit-bin="zig-out/jvm/$variant.so"
+    java -cp zig-out/jvm Bench "$PWD/zig-out/jvm/$variant.so"
+done
+```
+
+Reference run on Linux x86-64, OpenJDK 21.0.13, Zig 0.17.1 ReleaseFast,
+pinned to one CPU. Median milliseconds per million calls across two runs
+in opposite order (14 samples per variant). Android ART may differ.
+
+| Call | Before | Cached |
+| --- | ---: | ---: |
+| String.length() | 277.35 | 57.97 |
+| Math.abs(int) | 283.03 | 57.07 |
+| StreamTokenizer.ttype read | 334.37 | 17.03 |
 
 ## Generate fasmg bindings for forgedex
 
