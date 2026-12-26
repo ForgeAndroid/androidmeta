@@ -1,1 +1,5 @@
-//! JVM metadata readers for Android tooling.
+pub const ClassFile = @import("jvm/classfile.zig");
+
+test {
+    _ = ClassFile;
+}
