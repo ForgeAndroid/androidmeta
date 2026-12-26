@@ -1,6 +1,47 @@
 # androidmeta
 
-Android metadata tools in pure Zig 0.17.1. The first milestone reads JVM class files and JAR archives on the host. See [DESIGN.md](DESIGN.md) for the planned Android and binding layers.
+Android metadata tools in pure Zig 0.17.1. Combine SDK class files and API history into a shared model for Zig JNI and fasmg bindings. See [DESIGN.md](DESIGN.md) for the planned generators.
+
+## Shared binding model
+
+Pass both inputs from the same SDK platform to inspect version coverage.
+
+```sh
+platform="$ANDROID_HOME/platforms/android-35"
+zig build inspect -- "$platform/android.jar" "$platform/data/api-versions.xml"
+```
+
+Both Zig JNI and fasmg generators can consume the same model. Given a
+seekable JAR file reader and the XML bytes, use the original JVM signature
+to select an overload.
+
+```zig
+var model = try androidmeta.Model.load(allocator, &reader, xml_bytes);
+defer model.deinit();
+
+const view = model.find("android/widget/TextView") orelse return error.UnknownClass;
+const color = view.method("setTextColor", "(I)V") orelse return error.UnknownMethod;
+const api = color.api orelse return error.UnknownVersion;
+std.debug.print("API {d}, argument {s}\n", .{
+    api.since, @tagName(color.signature.parameters[0].kind),
+});
+```
+
+The model owns its data, so the reader and XML can be released after loading.
+All lookup results borrow the model. Iterate `model.classes` in JVM name order.
+Fields and methods are sorted by name and descriptor. Each class retains its
+flags, superclass, interfaces and declared public or protected members.
+Synthetic members and bridge methods are skipped. Field constants retain
+their original values. Types include array rank and internal object names.
+
+The JAR defines the current declarations. XML-only entries remain in
+`model.history`. Methods match on class, name and full descriptor. Fields
+match by class and name. Missing version data stays null. For an omitted
+instance override the model follows active XML hierarchy edges, selecting
+the path with the earliest platform availability. The version cannot predate
+the subclass or any edge on that path. Inherited SDK alternatives are limited
+to IDs shared along the selected path. `method.source` identifies the XML
+owner. Static methods and constructors require a direct match.
 
 Run `zig build test` with Zig 0.17.1. The tests need no Java installation or Android SDK.
 

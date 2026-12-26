@@ -15,8 +15,8 @@ const Counts = struct {
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    if (args.len != 2) return error.ExpectedInputPath;
-    if (std.mem.endsWith(u8, args[1], ".xml")) {
+    if (args.len != 2 and args.len != 3) return error.ExpectedInputPath;
+    if (args.len == 2 and std.mem.endsWith(u8, args[1], ".xml")) {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[1], init.gpa, .limited(64 * 1024 * 1024));
         defer init.gpa.free(bytes);
         var versions = try meta.ApiVersions.parse(init.gpa, bytes);
@@ -39,6 +39,32 @@ pub fn main(init: std.process.Init) !void {
     var buffer: [65536]u8 = undefined;
     var reader = file.reader(init.io, &buffer);
     var counts: Counts = .{};
+    if (args.len == 3) {
+        const xml = try std.Io.Dir.cwd().readFileAlloc(init.io, args[2], init.gpa, .limited(64 * 1024 * 1024));
+        defer init.gpa.free(xml);
+        var model = try meta.Model.load(init.gpa, &reader, xml);
+        defer model.deinit();
+        var missing: Counts = .{};
+        var inherited: usize = 0;
+        for (model.classes) |c| {
+            if (c.api == null) missing.classes += 1;
+            counts.classes += 1;
+            counts.methods += c.methods.len;
+            counts.fields += c.fields.len;
+            for (c.fields) |f| {
+                if (f.api == null) missing.fields += 1;
+            }
+            for (c.methods) |m| {
+                if (m.source) |owner| {
+                    if (!std.mem.eql(u8, owner, c.name)) inherited += 1;
+                } else missing.methods += 1;
+            }
+        }
+        std.debug.print("Model: {d} classes, {d} fields, {d} methods\n", .{ counts.classes, counts.fields, counts.methods });
+        std.debug.print("Method history: {d} direct, {d} inherited, {d} unknown\n", .{ counts.methods - inherited - missing.methods, inherited, missing.methods });
+        std.debug.print("Other unknowns: {d} classes, {d} fields\n", .{ missing.classes, missing.fields });
+        return;
+    }
     try meta.Jar.walk(init.gpa, &reader, .{}, &counts, Counts.visit);
     std.debug.print("{d} classes, {d} fields, {d} methods\n", .{ counts.classes, counts.fields, counts.methods });
 }

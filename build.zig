@@ -19,5 +19,5 @@ pub fn build(b: *std.Build) void {
     });
     const run = b.addRunArtifact(inspect);
     run.addPassthruArgs();
-    b.step("inspect", "Count declarations in a JAR or api-versions.xml").dependOn(&run.step);
+    b.step("inspect", "Inspect a JAR, api-versions.xml or both").dependOn(&run.step);
 }
