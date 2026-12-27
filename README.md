@@ -591,3 +591,13 @@ removal use the earliest level specified by the class or member.
 The reader targets Metalava schema 3 with integer API levels and the five
 predefined XML entities. It accepts the SDK's attribute-only format and
 rejects unsupported schema versions, DTDs and custom entities.
+
+## License
+
+androidmeta's original code is available under the [MIT License](LICENSE).
+The [JNI ABI declarations](src/gen/jni/abi.zig) and their generated copy
+are licensed under [Apache 2.0](src/gen/jni/LICENSE-2.0.txt).
+See [NOTICE](NOTICE) for attribution and the sources of Android API metadata.
+
+If you copy the bindings separately, include `LICENSE` and `NOTICE`.
+For Zig, keep `jni/LICENSE-2.0.txt` alongside `jni/abi.zig`.

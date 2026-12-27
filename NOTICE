@@ -1,0 +1,22 @@
+androidmeta
+
+JNI declarations
+----------------
+Copyright (C) 2006 The Android Open Source Project
+
+androidmeta adapts the JNI declarations from the Android Open Source
+Project's jni.h to Zig in src/gen/jni/abi.zig. The generator copies that
+file to output/zig/jni/abi.zig. Both files are licensed under the Apache
+License, Version 2.0. Each directory contains a copy of the license in
+LICENSE-2.0.txt.
+
+Android API metadata
+--------------------
+The checked-in Zig and fasmg bindings in output/zig and output/fasmg
+were generated from Android SDK Platform 36. The generators read class
+and member signatures, inheritance and constants from android.jar,
+framework attribute IDs and named values from its resources.arsc, and
+API availability information from data/api-versions.xml.
+
+The MIT license covers androidmeta's original contributions. Third-party
+materials retain their applicable terms.
